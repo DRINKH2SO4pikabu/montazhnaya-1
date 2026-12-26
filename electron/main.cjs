@@ -2226,8 +2226,20 @@ function createWindow() {
     },
     onError: error => console.error("[Закрытие приложения] Не удалось проверить состояние проекта:", error)
   });
+  const owner = mainWindow.webContents;
+  const session = owner.session;
+  const observeDownload = (_event, item, sender) => {
+    if (sender !== owner) return;
+    const url = item.getURL();
+    if (!url.startsWith("blob:")) return;
+    item.once("done", (_doneEvent, state) => {
+      if (!owner.isDestroyed()) owner.send("project:download-done", { url, state });
+    });
+  };
+  session.on("will-download", observeDownload);
   const ownerWebContentsId = mainWindow.webContents.id;
   mainWindow.on("closed", () => {
+    session.removeListener("will-download", observeDownload);
     stagedFileManager.cleanupOwner(ownerWebContentsId).catch(error => {
       console.error("[Временные исходники] Не удалось очистить файлы закрытого окна:", error);
     });

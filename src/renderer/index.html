@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-J4hOMzm6mNW+DiXj9+nRWDhK1+oQvaxh4ZATLEQYbgs='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-iTPMDt4NTIvguXGKAaqqspWk5LAKIWUOaT8epmoS1cM='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Монтажная beta 3.6.45 — монтаж фото, аудио и видео</title>
 <link rel="icon" type="image/png" href="../../assets/montazhnaya-icon-256.png">
 <script src="./locales/manifest.js"></script>
@@ -6399,6 +6399,17 @@ function validateProjectJSON(json) {
   if (json.app !== "Montazhnaya") throw new Error("Это не файл проекта «Монтажная»");
   if (!Array.isArray(json.tracks)) throw new Error("Отсутствует список дорожек");
   if (!Array.isArray(json.media)) throw new Error("Отсутствует список медиа");
+  const validEntry = item => item && typeof item === "object" && !Array.isArray(item) && item.id;
+  for (const media of json.media) {
+    if (!validEntry(media) || !media.kind) throw new Error("Повреждена запись медиа");
+  }
+  for (const track of json.tracks) {
+    if (!validEntry(track)) throw new Error("Повреждена дорожка");
+    if (track.clips == null) continue;
+    if (!Array.isArray(track.clips) || track.clips.some(clip => !validEntry(clip) || !clip.mediaId)) {
+      throw new Error("Повреждён список клипов");
+    }
+  }
 }
 
 function normalizeTransition(value, clipDuration) {
@@ -6724,10 +6735,46 @@ const ZipPackage = (() => {
   return { build, read, safeName, makePackageMediaPath, MAX_PACKAGE_BYTES };
 })();
 
+// A click starts a download. Only Electron can confirm completion.
+function downloadProject(blob, filename, revision, onSaved) {
+  const a = document.createElement("a");
+  const url = URL.createObjectURL(blob);
+  a.href = url;
+  a.download = filename;
+  let unsubscribe;
+  const cleanup = () => {
+    clearTimeout(timer);
+    if (unsubscribe) unsubscribe();
+    URL.revokeObjectURL(url);
+  };
+  const timer = setTimeout(cleanup, 10 * 60 * 1000);
+  try {
+    unsubscribe = window.montazhnaya?.onProjectDownload?.(result => {
+      if (result.url !== url) return;
+      cleanup();
+      if (revision !== AppState.projectRevision || result.state === "cancelled") return;
+      if (result.state !== "completed") {
+        toastKey("notification.project.saveFailed", { error: localizedDynamicText(result.state) }, "error");
+        return;
+      }
+      AppState.projectName = filename;
+      setDirty(false);
+      clearAutosave();
+      onSaved();
+    });
+    document.body.appendChild(a);
+    a.click();
+  } catch (err) {
+    cleanup();
+    throw err;
+  } finally { a.remove(); }
+}
+
 async function saveProjectPackageToFile() {
   const btn = document.querySelector('[data-action="save-project-package"]');
   if (btn) btn.disabled = true;
   try {
+    const revision = AppState.projectRevision;
     const json = serializeProject();
     const estimatedBytes = project.media.reduce((sum, media) => sum + Math.max(0, Number(media.size) || 0), 0);
     if (estimatedBytes > ZipPackage.MAX_PACKAGE_BYTES) throw new Error("Исходные медиа суммарно больше 512 МБ. Для этого браузерного формата используйте JSON-проект и храните оригиналы отдельно.");
@@ -6758,15 +6805,11 @@ async function saveProjectPackageToFile() {
     entries.unshift({ name: "manifest.json", bytes: new TextEncoder().encode(JSON.stringify(manifest, null, 2)) });
     entries.unshift({ name: "project.json", bytes: new TextEncoder().encode(JSON.stringify(json, null, 2)) });
     const blob = ZipPackage.build(entries);
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
+    if (revision !== AppState.projectRevision) throw new Error("Проект изменился во время упаковки");
     const baseName = ZipPackage.safeName((AppState.projectName || "Montazhnaya").replace(/\.(?:montazh\.json|json|montazh|montazhnaya|html)$/i, ""));
-    a.href = url; a.download = baseName + "_portable.montazhnaya";
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
-    AppState.projectName = a.download;
-    setDirty(false); clearAutosave();
-    toastKey("status.project.portable.saved", { countLabel: uiCount("mediaFile", project.media.length), size: formatBytes(blob.size) }, "ok");
+    const size = formatBytes(blob.size);
+    downloadProject(blob, baseName + "_portable.montazhnaya", revision, () =>
+      toastKey("status.project.portable.saved", { countLabel: uiCount("mediaFile", json.media.length), size }, "ok"));
   } catch (err) {
     toastKey("notification.project.portableSaveFailed", { error: localizedDynamicText(err && err.message ? err.message : String(err)) }, "error");
   } finally { if (btn) btn.disabled = false; }
@@ -6774,24 +6817,15 @@ async function saveProjectPackageToFile() {
 
 async function saveProjectToFile() {
   try {
+    const revision = AppState.projectRevision;
     const json = serializeProject();
     const text = JSON.stringify(json, null, 2);
     const blob = new Blob([text], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
     const now = new Date();
     const pad = n => String(n).padStart(2, "0");
     const stamp = now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + "_" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
-    a.href = url;
-    a.download = "montazhnaya_" + stamp + ".montazh.json";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    AppState.projectName = a.download;
-    setDirty(false);
-    clearAutosave();
-    toastKey("notification.project.jsonSavedWithoutMedia", {}, "ok");
+    downloadProject(blob, "montazhnaya_" + stamp + ".montazh.json", revision, () =>
+      toastKey("notification.project.jsonSavedWithoutMedia", {}, "ok"));
   } catch (err) { toastKey("notification.project.saveFailed", { error: localizedDynamicText(err && err.message ? err.message : String(err)) }, "error"); }
 }
 
@@ -6855,6 +6889,7 @@ async function handleProjectFile(file) {
     const text = await file.text();
     let json;
     try { json = JSON.parse(text); } catch (err) { throw new Error("Это не JSON-проект и не портативный пакет .montazhnaya"); }
+    validateProjectJSON(json);
     if (!(await confirmIfDirty("открытие проекта"))) return;
     resetProjectState();
     deserializeProject(json);
@@ -6928,6 +6963,7 @@ let autosaveStorageUnavailable = false;
 
 function markDirty() { setDirty(true); scheduleAutosave(); }
 function setDirty(value) {
+  AppState.projectRevision = (AppState.projectRevision || 0) + 1;
   AppState.dirty = !!value;
   const dot = $("#dirtyDot");
   if (dot) dot.classList.toggle("show", AppState.dirty);

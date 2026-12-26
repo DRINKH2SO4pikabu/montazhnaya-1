@@ -243,6 +243,12 @@ contextBridge.exposeInMainWorld("montazhnaya", {
   readFrameSequenceSourceFrame: (request) => invokeIpc("export:read-source-frame", request),
   finishFrameSequenceExport: (request) => invokeIpc("export:finish-png-sequence", request),
   cancelFrameSequenceExport: (request) => invokeIpc("export:cancel-png-sequence", request),
+  onProjectDownload: (callback) => {
+    if (typeof callback !== "function") return () => {};
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on("project:download-done", listener);
+    return () => ipcRenderer.removeListener("project:download-done", listener);
+  },
   onFrameSequenceProgress: (callback) => {
     if (typeof callback !== "function") return () => {};
     const listener = (_event, payload) => callback(payload);
