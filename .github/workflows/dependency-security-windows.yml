@@ -2,6 +2,9 @@ name: Dependency security refresh and Windows x64 build
 
 on:
   workflow_dispatch:
+  push:
+    branches: ['fix/project-import-isolation-20261226']
+    paths: ['.github/workflows/dependency-security-windows.yml']
 
 permissions:
   contents: read
@@ -89,6 +92,9 @@ jobs:
 
       - name: Build NSIS Setup and Portable for Windows x64
         run: npm run dist:win
+
+      - name: Check packaged application, license notices and executable names
+        run: node tools/verify-release-package.cjs
 
       - name: Verify artifacts and generate SHA-256 checksums
         shell: pwsh
