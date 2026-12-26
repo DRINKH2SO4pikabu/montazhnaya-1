@@ -37,9 +37,28 @@ async function check(seconds) {
       mix=false;
     }
   }
-  console.log(seconds,"seconds, stereo 48 kHz: decoded buffer guard",decode,"WAV guard",mix);
+  console.log("In-memory path:",seconds,"seconds, stereo 48 kHz: decoded buffer guard",decode,"WAV guard",mix);
 }
 (async()=>{
+  const assert=require("node:assert/strict");
+  for(const [durations,outputDuration,expected] of [
+    [[300],300,false],[[301],5,true],[[5],301,true],[[180,180],60,true],[[null],1,true],[[3600],3600,true]
+  ]){
+    const window={montazhnaya:{prepareMixSource(){}},AudioContext:class {
+      async decodeAudioData(){return {length:48000,numberOfChannels:2};}
+      async close(){}
+    }};
+    const renderer=vm.runInNewContext("({"+method("decodeAudioBuffers")+"})",{window});
+    renderer.state={frameSequenceMode:true,framePlan:{outputDuration},audioBuffers:new Map(),
+      audioBufferOffsets:new Map(),audioDecodeErrors:[]};
+    renderer.collectOfflineAudioSources=async()=>durations.map((duration,id)=>({
+      media:{id,kind:"audio",duration,file:new Blob(["x"])},clip:{timelineStart:0,duration:outputDuration}
+    }));
+    await renderer.decodeAudioBuffers();
+    assert.equal(!!renderer.state.windowedAudio,expected);
+    assert.equal(renderer.state.audioBuffers.size,expected?0:durations.length);
+  }
+  console.log("PASS: Electron selects bounded mixing for long, combined and unknown durations.");
   for (const seconds of [699,700,1398,1399,2700,3600]) await check(seconds);
   for (const fps of [24,25,30,60]) {
     const allowed=duration=>{

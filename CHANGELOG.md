@@ -5,7 +5,9 @@
 - Validate project structure before resetting edits. Keep recovery data through restoration and cancelled saves.
 - Preserve portable audio preview resources. Discard stale imports and probe audio before placing a batch of clips.
 - Stage video replacements beside the destination before renaming. Index media when loading large projects.
-- Add regression tests, an export matrix and a project-load benchmark. Windows validation is pending.
+- Add regression tests, an export matrix and a project-load benchmark.
+- Mix long exports in eight-second Web Audio blocks backed by temporary PCM files. Cancel active FFmpeg preparation when stopping a mix.
+- Reduce FFmpeg buffering during RGBA MP4 export while keeping the planned frame count and duration. Add an Electron integration check on Windows.
 
 ## Stage 19 — timeline tools and clip speed
 
