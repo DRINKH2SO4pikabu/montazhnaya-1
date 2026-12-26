@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-4KVrfAvIuliaW91Ay3X0+xORHO91x0wY+waJ5xM/v3M='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-3KxTxFceZze8Sh/c5hcyoOAspw4UFVPI7X/ZP2u1L98='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Монтажная beta 3.6.45 — монтаж фото, аудио и видео</title>
 <link rel="icon" type="image/png" href="../../assets/montazhnaya-icon-256.png">
 <script src="./locales/manifest.js"></script>
@@ -7935,7 +7935,13 @@ const Exporter = {
       this.dom.status.textContent = expectedAudio
         ? uiT("status.export.preparingOfflineAudio")
         : uiT("status.export.preparing");
-      if (this.state.windowedAudio) await this.streamOfflineAudio(sessionId);
+      if (this.state.windowedAudio) {
+        // Cancellation must reach FFmpeg even while preparing the first PCM.
+        this.state.localConversionInProgress = true;
+        try { await this.streamOfflineAudio(sessionId); }
+        finally { this.state.localConversionInProgress = false; }
+        if (this.state.cancelled) throw new Error("cancelled");
+      }
       const encodingStart = await api.startFrameSequenceEncoding({
         sessionId,
         audioBlob: expectedAudio ? this.state.offlineAudioBlob : null

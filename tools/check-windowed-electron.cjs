@@ -53,8 +53,10 @@ async function run() {
   }
 }
 async function test(win) {
-  const fixture=execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","sine=frequency=480:sample_rate=48000:duration=17",
-    "-f","wav","pipe:1"],{maxBuffer:3000000}).toString("base64");
+  const source=path.join(dir,"source.wav");
+  execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","sine=frequency=480:sample_rate=48000:duration=17",
+    source]);
+  const fixture=fs.readFileSync(source).toString("base64");
   const script=`(async()=>{
     const fixture="${fixture}";
     const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));

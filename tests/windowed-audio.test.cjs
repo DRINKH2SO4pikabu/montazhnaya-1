@@ -65,3 +65,26 @@ test("FFmpeg prefix to PCM windows to exact stereo WAV with cleanup",
   assert.deepEqual((await fs.readdir(tempDir)).sort(),["audio.wav","tone.wav"]);
   await assert.rejects(processAudioWindow(s,source,deps),/недоступно/);
 });
+
+test("duplicate cancellation waits for the PCM writer before removing the session",async t=>{
+  const tempDir=await fs.mkdtemp(path.join(os.tmpdir(),"mont-cancel-test-"));
+  t.after(()=>fs.rm(tempDir,{recursive:true,force:true}));
+  let release, stops=0;
+  const session={sessionId:"qa",tempDir,mixPending:new Promise(resolve=>{release=resolve;}),
+    mixJob:{cancel(){stops++;}}};
+  const source=await fs.readFile(require.resolve("../electron/main.cjs"),"utf8");
+  const code=source.slice(source.indexOf("function cancelExportSession("),source.indexOf("\n}",source.indexOf("async function stopExportSession("))+2);
+  const scope={frameSequenceExports:new Map([["qa",session]]),cleanupFrameSequenceSourceStages:async()=>{},
+    frameSequenceExportActive:true,fs,console};
+  const cancel=require("node:vm").runInNewContext(code+"\ncancelExportSession",scope);
+  const pending=cancel(session);
+  assert.equal(cancel(session),pending);
+  assert.equal(stops,1);
+  assert.ok(session.cancelRequested);
+  await fs.writeFile(path.join(tempDir,"mix-0.pcm"),"partial");
+  release();
+  assert.equal((await pending).status,"cancelled");
+  assert.equal(scope.frameSequenceExports.size,0);
+  assert.equal(scope.frameSequenceExportActive,false);
+  await assert.rejects(fs.stat(tempDir),{code:"ENOENT"});
+});

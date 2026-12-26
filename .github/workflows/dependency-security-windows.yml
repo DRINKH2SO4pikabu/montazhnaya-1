@@ -99,7 +99,7 @@ jobs:
           $checks.GetEnumerator() | Sort-Object Name | ForEach-Object { Write-Host ("{0}: {1}" -f $_.Name, $_.Value) }
           if ($failed.Count -gt 0) { throw "Security/build gate failed: $($failed.Name -join ', ')" }
 
-      - name: Verify windowed audio through Electron and FFmpeg
+      - name: Verify windowed audio and AAC with a finalized WAV fixture
         shell: pwsh
         timeout-minutes: 5
         run: .\node_modules\.bin\electron.cmd tools/check-windowed-electron.cjs

@@ -2017,6 +2017,20 @@ async function handleFinishFrameSequenceExport(event, request) {
 async function handleCancelFrameSequenceExport(event, request) {
   try {
     const session = getTrustedFrameSequenceSession(event, request);
+    return await cancelExportSession(session);
+  } catch (error) {
+    return { status: "error", message: String(error && error.message || error) };
+  }
+}
+
+function cancelExportSession(session) {
+  // Renderer cancellation and its finally block may arrive concurrently.
+  session.cancellation ??= stopExportSession(session);
+  return session.cancellation;
+}
+
+async function stopExportSession(session) {
+  try {
     session.cancelRequested = true;
     if (session.mixPending) {
       session.mixJob?.cancel();
@@ -2251,7 +2265,17 @@ function createWindow() {
   };
   session.on("will-download", observeDownload);
   const ownerWebContentsId = mainWindow.webContents.id;
+  const stopOwnedMix = () => {
+    for (const active of frameSequenceExports.values()) {
+      if (active.ownerWebContentsId === ownerWebContentsId && active.windowedAudio &&
+          !active.streamingStarted && !active.finalizing) {
+        closingMix = cancelExportSession(active);
+      }
+    }
+  };
+  owner.on("render-process-gone", stopOwnedMix);
   mainWindow.on("closed", () => {
+    stopOwnedMix();
     session.removeListener("will-download", observeDownload);
     stagedFileManager.cleanupOwner(ownerWebContentsId).catch(error => {
       console.error("[Временные исходники] Не удалось очистить файлы закрытого окна:", error);
@@ -2268,6 +2292,8 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("window-all-closed", () => {
+let closingMix;
+app.on("window-all-closed", async () => {
+  if (closingMix) await closingMix;
   if (process.platform !== "darwin") app.quit();
 });
