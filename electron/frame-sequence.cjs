@@ -292,14 +292,13 @@ function buildPngPipeFfmpegArgs({ outputPath, fps, frameCount, duration, audioPa
     : (selectedVideoCodec === "vp8" || selectedVideoCodec === "vp9") && selectedAudioCodec === "opus";
   if (!validCodecPair) throw new Error("Недопустимая комбинация кодеков для выбранного контейнера.");
 
-  // Keep enough compressed PNG packets queued to overlap input decoding and
-  // video encoding without allowing an unbounded memory queue at 4K.
   const args = [
     "-hide_banner", "-loglevel", "error", "-xerror", "-y",
-    "-thread_queue_size", "8",
     "-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps), "-i", "pipe:0"
   ];
   if (audioExpected) args.push("-i", audioPath);
+  // FFmpeg 9.1 accepts this only as a muxer option, after all inputs.
+  args.push("-thread_queue_size", "8");
   args.push("-map", "0:v:0");
   if (audioExpected) args.push("-map", "1:a:0");
   else args.push("-an");
@@ -359,11 +358,12 @@ function buildRawRgbaPipeFfmpegArgs({ outputPath, width, height, fps, frameCount
 
   const args = [
     "-hide_banner", "-loglevel", "error", "-xerror", "-y",
-    "-thread_queue_size", "2",
     "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", `${width}x${height}`,
     "-framerate", String(fps), "-i", "pipe:0"
   ];
   if (audioExpected) args.push("-i", audioPath);
+  // FFmpeg 9.1 accepts this only as a muxer option, after all inputs.
+  args.push("-thread_queue_size", "2");
   args.push("-map", "0:v:0");
   if (audioExpected) args.push("-map", "1:a:0");
   else args.push("-an");

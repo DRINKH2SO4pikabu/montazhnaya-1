@@ -97,3 +97,28 @@ test("raw RGBA export accepts each H.264 implementation without changing CFR or 
     assert.equal(args[args.indexOf("-frames:v") + 1], "30");
   }
 });
+
+test("renderer accepts every verified RGBA encoder from main and rejects unknown results", () => {
+  const html = require("node:fs").readFileSync(require.resolve("../src/renderer/index.html"), "utf8");
+  const start = html.indexOf("const verification = response.verification;");
+  const end = html.indexOf("finalized = true",start);
+  assert.ok(start >= 0 && end > start);
+  const verify = require("node:vm").runInNewContext(`(function(response) {
+    const expectedVideoCodec="h264", expectedAudio=false, frameTransport="rgba", formatLabel="MP4";
+    const plan={frameCount:30,fps:30,outputDuration:1};
+    const videoBitrate=5000000;
+    ${html.slice(start,end)}
+  })`);
+  const result = {
+    fileName:"sample.mp4",sizeBytes:1000,frameTransport:"rgba",
+    verification:{videoCodec:"h264",frameCount:30,allFramesInspected:true,timestampsComplete:true,
+      timestampCount:30,missingTimestampCount:0,nonMonotonicCount:0,intervalDeviationCount:0,longGapCount:0,
+      width:1920,height:1080,colorRange:"tv",colorSpace:"bt709",colorTransfer:"bt709",colorPrimaries:"bt709",
+      averageFps:30,duration:1,hasAudio:false}
+  };
+  const check = videoEncoder => verify.call({state:{canvas:{width:1920,height:1080}}},{...result,videoEncoder});
+  for (const encoder of ALL_H264_ENCODERS) assert.doesNotThrow(()=>check(encoder),encoder);
+  assert.throws(()=>check("unknown"),/MP4/);
+  result.verification.missingTimestampCount=1;
+  assert.throws(()=>check("h264_amf"),/MP4/);
+});

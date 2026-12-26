@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-7LqjTWoPPB16aupAxgis7UeiphEAhiBTM7X4R/EFoE8='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-9nBHItLPXIe8PAECp72on7mxnaD/47LdlbiUzXmOLmI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Монтажная beta 3.6.45 — монтаж фото, аудио и видео</title>
 <link rel="icon" type="image/png" href="../../assets/montazhnaya-icon-256.png">
 <script src="./locales/manifest.js"></script>
@@ -8096,7 +8096,7 @@ const Exporter = {
           verification.longGapCount !== 0 ||
           verification.width !== this.state.canvas.width || verification.height !== this.state.canvas.height ||
           response.frameTransport !== frameTransport ||
-          (frameTransport === "rgba" && !new Set(["libx264", "h264_nvenc"]).has(response.videoEncoder)) ||
+          (frameTransport === "rgba" && !new Set(["libx264", "h264_nvenc", "h264_amf", "h264_qsv"]).has(response.videoEncoder)) ||
           verification.colorRange !== "tv" || verification.colorSpace !== "bt709" ||
           verification.colorTransfer !== "bt709" || verification.colorPrimaries !== "bt709" ||
           (Number.isFinite(verification.videoBitrate) && verification.videoBitrate > videoBitrate * 1.6) ||

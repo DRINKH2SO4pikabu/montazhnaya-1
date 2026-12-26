@@ -33,7 +33,7 @@ try {
   const securityFloors = {
     'app-builder-lib': '26.15.0',
     'builder-util-runtime': '9.7.0',
-    'minimatch': '11.0.1'
+    'minimatch': '11.0.27'
   };
   assertMinimumLockedPackages(lock, securityFloors);
   assertExactPackageVersions(lock, 'global-agent', '4.1.3');

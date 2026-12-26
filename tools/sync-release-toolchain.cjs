@@ -22,7 +22,7 @@ function validateTargetLock() {
   const securityVersions = assertMinimumLockedPackages(lock, {
     'app-builder-lib': '26.15.0',
     'builder-util-runtime': '9.7.0',
-    'minimatch': '11.0.1'
+    'minimatch': '11.0.27'
   });
   const minimatchVersions = securityVersions.minimatch;
   const globalAgentVersions = assertExactPackageVersions(lock, 'global-agent', '4.1.3');
@@ -32,7 +32,7 @@ function validateTargetLock() {
 if (process.argv.includes('--plan')) {
   runPlan('План синхронизации Windows release toolchain', [
     'При отсутствии lockfile: npm install --package-lock-only --ignore-scripts --no-audit --no-fund (cwd: tools/release-toolchain)',
-    'Проверить electron-builder 26.18.1, app-builder-lib >=26.15.0, builder-util-runtime >=9.7.0, minimatch >=11.0.1 во всех копиях, global-agent@4.1.3 и валидный SRI',
+    'Проверить electron-builder 26.18.1, app-builder-lib >=26.15.0, builder-util-runtime >=9.7.0, minimatch >=11.0.27 во всех копиях, global-agent@4.1.3 и валидный SRI',
     'npm ci --ignore-scripts --no-audit --no-fund (cwd: tools/release-toolchain)',
     'npm audit --prefix tools/release-toolchain --audit-level=low --json --registry=https://registry.npmjs.org/',
     'CI использует --locked и не меняет release-toolchain/package-lock.json'
@@ -68,7 +68,7 @@ try {
   const installedSecurityVersions = assertMinimumInstalledPackages(validation.lock, path.join(toolRoot, 'node_modules'), {
     'app-builder-lib': '26.15.0',
     'builder-util-runtime': '9.7.0',
-    'minimatch': '11.0.1'
+    'minimatch': '11.0.27'
   });
   const installedGlobalAgent = assertExactInstalledPackageVersions(validation.lock, path.join(toolRoot, 'node_modules'), 'global-agent', '4.1.3');
   if (installedBuilder.version !== expectedVersion) {

@@ -108,14 +108,46 @@ jobs:
             "$hash  $($file.Name)" | Set-Content -Encoding ascii -LiteralPath ($file.FullName + ".sha256.txt")
           }
 
+      - name: Smoke test Portable and installed editor on disposable Windows runner
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Test-EditorWindow([string]$Executable) {
+            $launcher = Start-Process -FilePath $Executable -PassThru
+            for ($n = 0; $n -lt 60; $n++) {
+              Start-Sleep -Seconds 1
+              $editor = Get-Process -Name Montazhnaya -ErrorAction SilentlyContinue |
+                Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'Монтажная' } |
+                Select-Object -First 1
+              if ($editor) {
+                Start-Sleep -Seconds 3
+                if ($editor.HasExited -or !$editor.Responding) { throw 'Editor window failed to respond' }
+                Write-Host "Opened $Executable with title $($editor.MainWindowTitle)"
+                if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(30000)) { throw 'Editor failed to close' }
+                if (!$launcher.WaitForExit(30000)) { throw 'Launcher failed to close' }
+                return
+              }
+            }
+            throw "No editor window for $Executable"
+          }
+          $portable = (Get-ChildItem release/*-Portable-x64.exe).FullName
+          Test-EditorWindow $portable
+          $setup = (Get-ChildItem release/*-Setup-x64.exe).FullName
+          $dest = Join-Path $env:RUNNER_TEMP 'MontazhnayaQA'
+          $install = Start-Process -FilePath $setup -ArgumentList "/S /D=$dest" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Setup failed $($install.ExitCode)" }
+          Test-EditorWindow (Join-Path $dest 'Montazhnaya.exe')
+
       - name: Upload Windows x64 build
         if: success()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Montazhnaya-Beta-3.6.45-Windows-x64
+          name: Montazhnaya-Beta-3.6.45-Windows-x64-QA
           path: |
             release/*.exe
             release/*.sha256.txt
+            release/package-verification.json
           if-no-files-found: error
           retention-days: 30
 

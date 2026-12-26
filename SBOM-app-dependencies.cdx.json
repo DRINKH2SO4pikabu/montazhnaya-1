@@ -174,10 +174,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:npm/semver@7.8.0",
+      "bom-ref": "pkg:npm/semver@7.8.6",
       "name": "semver",
-      "version": "7.8.0",
-      "purl": "pkg:npm/semver@7.8.0",
+      "version": "7.8.6",
+      "purl": "pkg:npm/semver@7.8.6",
       "licenses": [
         {
           "license": {
@@ -253,7 +253,7 @@
         "pkg:npm/env-paths@3.0.0",
         "pkg:npm/graceful-fs@4.2.11",
         "pkg:npm/progress@2.0.3",
-        "pkg:npm/semver@7.8.0",
+        "pkg:npm/semver@7.8.6",
         "pkg:npm/sumchecker@3.0.1",
         "pkg:npm/undici@7.30.1"
       ]

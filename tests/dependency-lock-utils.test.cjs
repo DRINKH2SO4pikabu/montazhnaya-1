@@ -207,26 +207,26 @@ test('installed package versions must match every lockfile path and meet the sec
 });
 
 
-test('release toolchain requires minimatch 11.0.1 or newer in every lockfile copy', () => {
+test('release toolchain requires minimatch 11.0.27 or newer in every lockfile copy', () => {
   const lock = { packages: {
-    'node_modules/minimatch': { version: '11.0.1' },
-    'node_modules/app-builder-lib/node_modules/minimatch': { version: '11.0.1' },
-    'node_modules/@electron/universal/node_modules/minimatch': { version: '11.0.1' }
+    'node_modules/minimatch': { version: '11.0.27' },
+    'node_modules/app-builder-lib/node_modules/minimatch': { version: '11.0.27' },
+    'node_modules/@electron/universal/node_modules/minimatch': { version: '11.0.27' }
   } };
-  const versions = assertMinimumLockedPackages(lock, { minimatch: '11.0.1' });
-  assert.deepEqual(versions.minimatch, ['11.0.1', '11.0.1', '11.0.1']);
+  const versions = assertMinimumLockedPackages(lock, { minimatch: '11.0.27' });
+  assert.deepEqual(versions.minimatch, ['11.0.27', '11.0.27', '11.0.27']);
   lock.packages['node_modules/@electron/universal/node_modules/minimatch'].version = '9.0.9';
-  assert.throws(() => assertMinimumLockedPackages(lock, { minimatch: '11.0.1' }), /устаревшая версия minimatch/);
+  assert.throws(() => assertMinimumLockedPackages(lock, { minimatch: '11.0.27' }), /устаревшая версия minimatch/);
 });
 
 test('release toolchain uses a global patched minimatch override', () => {
   const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'tools/release-toolchain/package.json'), 'utf8'));
-  assert.equal(manifest.overrides?.minimatch, '11.0.1');
+  assert.equal(manifest.overrides?.minimatch, '11.0.27');
   assert.equal(manifest.overrides?.['app-builder-lib']?.minimatch, undefined);
   assert.equal(manifest.overrides?.['app-builder-lib']?.['@electron/get']?.['global-agent'], '4.1.3');
 });
 
-test('installed release toolchain enforces minimatch 11.0.1 for root and nested dependency copies', () => {
+test('installed release toolchain enforces minimatch 11.0.27 for root and nested dependency copies', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'montazhnaya-minimatch-installed-'));
   try {
     const paths = [
@@ -237,17 +237,17 @@ test('installed release toolchain enforces minimatch 11.0.1 for root and nested 
     for (const relative of paths) {
       const pkg = path.join(directory, relative);
       fs.mkdirSync(pkg, { recursive: true });
-      fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'minimatch', version: '11.0.1' }));
+      fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'minimatch', version: '11.0.27' }));
     }
     const lock = { packages: {
-      'node_modules/minimatch': { version: '11.0.1' },
-      'node_modules/app-builder-lib/node_modules/minimatch': { version: '11.0.1' },
-      'node_modules/@electron/universal/node_modules/minimatch': { version: '11.0.1' }
+      'node_modules/minimatch': { version: '11.0.27' },
+      'node_modules/app-builder-lib/node_modules/minimatch': { version: '11.0.27' },
+      'node_modules/@electron/universal/node_modules/minimatch': { version: '11.0.27' }
     } };
-    const versions = assertMinimumInstalledPackages(lock, directory, { minimatch: '11.0.1' });
-    assert.deepEqual(versions.minimatch, ['11.0.1', '11.0.1', '11.0.1']);
+    const versions = assertMinimumInstalledPackages(lock, directory, { minimatch: '11.0.27' });
+    assert.deepEqual(versions.minimatch, ['11.0.27', '11.0.27', '11.0.27']);
     fs.writeFileSync(path.join(directory, '@electron/universal/node_modules/minimatch/package.json'), JSON.stringify({ name: 'minimatch', version: '9.0.9' }));
-    assert.throws(() => assertMinimumInstalledPackages(lock, directory, { minimatch: '11.0.1' }), /не совпадает с lockfile|требуется не ниже/);
+    assert.throws(() => assertMinimumInstalledPackages(lock, directory, { minimatch: '11.0.27' }), /не совпадает с lockfile|требуется не ниже/);
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }

@@ -17,7 +17,7 @@ The locked root application dependency graph currently contains **13 packages** 
 | `graceful-fs` | 4.2.11 | ISC |
 | `ms` | 2.1.2 | MIT |
 | `progress` | 2.0.3 | MIT |
-| `semver` | 7.8.0 | ISC |
+| `semver` | 7.8.6 | ISC |
 | `sumchecker` | 3.0.1 | Apache-2.0 |
 | `undici` | 7.30.1 | MIT |
 | `undici-types` | 7.18.2 | MIT |

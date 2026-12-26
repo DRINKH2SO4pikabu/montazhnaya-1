@@ -359,3 +359,15 @@ test("streaming MP4 and WebM explicitly convert sRGB PNG frames to BT.709 limite
     assert.ok(args.includes("-color_trc") && args[args.indexOf("-color_trc") + 1] === "bt709");
   }
 });
+
+test("FFmpeg 9.1 muxer queue follows every input for PNG and raw RGBA", () => {
+  const { buildPngPipeFfmpegArgs, buildRawRgbaPipeFfmpegArgs } = require("../electron/frame-sequence.cjs");
+  for (const build of [buildPngPipeFfmpegArgs,buildRawRgbaPipeFfmpegArgs]) {
+    for (const audioExpected of [false,true]) {
+      const args = build({outputPath:"test.mp4",width:1920,height:1080,fps:30,frameCount:30,duration:1,
+        audioExpected,audioPath:"audio.wav"});
+      assert.ok(args.indexOf("-thread_queue_size") > args.lastIndexOf("-i")+1);
+      assert.equal(args[args.indexOf("-thread_queue_size")+1],build===buildPngPipeFfmpegArgs?"8":"2");
+    }
+  }
+});
