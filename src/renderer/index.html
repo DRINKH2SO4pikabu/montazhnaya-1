@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-iTPMDt4NTIvguXGKAaqqspWk5LAKIWUOaT8epmoS1cM='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-7LqjTWoPPB16aupAxgis7UeiphEAhiBTM7X4R/EFoE8='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Монтажная beta 3.6.45 — монтаж фото, аудио и видео</title>
 <link rel="icon" type="image/png" href="../../assets/montazhnaya-icon-256.png">
 <script src="./locales/manifest.js"></script>
@@ -4327,6 +4327,16 @@ function isNumberedMediaName(name) {
   return /\d/.test(stem);
 }
 
+function registerAssetBlob(asset) {
+  blobRegistry.set(asset.id, { url: asset.url, playbackUrl: asset.playbackUrl || null, playbackBlob: asset.playbackBlob || null, audioOnlyPlaybackUrl: asset.audioOnlyPlaybackUrl || null, audioOnlyPlaybackBlob: asset.audioOnlyPlaybackBlob || null, audioOnlyDuration: Number(asset.audioOnlyDuration) || 0, file: asset.file });
+}
+
+function releaseAssetUrls(asset) {
+  for (const url of [asset.url, asset.playbackUrl, asset.audioOnlyPlaybackUrl]) {
+    if (url) URL.revokeObjectURL(url);
+  }
+}
+
 async function importFiles(fileList, importSource = "unknown") {
   // Snapshot the FileList before the file input is cleared by its change handler.
   const files = Array.from(fileList || []);
@@ -4340,15 +4350,16 @@ async function importFiles(fileList, importSource = "unknown") {
     lastModified: Number(file && file.lastModified) || 0
   }));
   console.info("[IMPORT_DIAGNOSTIC] FileList received", { source: sourceLabel, count: files.length, files: inputManifest });
+  // Reset, opening a project and history restore all replace this array.
+  const destination = project.media;
   let okCount = 0;
   const importedAssets = [];
   const failedFiles = [];
   for (const file of files) {
     try {
       const asset = await createAssetFromFile(file);
-      project.media.push(asset);
-      blobRegistry.set(asset.id, { url: asset.url, playbackUrl: asset.playbackUrl || null, playbackBlob: asset.playbackBlob || null, audioOnlyPlaybackUrl: asset.audioOnlyPlaybackUrl || null, audioOnlyPlaybackBlob: asset.audioOnlyPlaybackBlob || null, audioOnlyDuration: Number(asset.audioOnlyDuration) || 0, file: asset.file });
       importedAssets.push(asset);
+      if (project.media !== destination) break;
       okCount++;
       console.info("[IMPORT_DIAGNOSTIC] Media item added", {
         source: sourceLabel,
@@ -4361,13 +4372,22 @@ async function importFiles(fileList, importSource = "unknown") {
         hasEmbeddedThumbnail: !!asset.thumb,
         thumbnailStoredAsDataUrl: typeof asset.thumb === "string" && asset.thumb.startsWith("data:image/")
       });
-      if (asset.kind === "audio") decodeWaveform(asset).then(() => renderTimeline()).catch(() => {});
     } catch (err) {
+      if (project.media !== destination) break;
       failedFiles.push({ name: file && file.name || "(без имени)", error: err && err.message || String(err) });
       toastKey("status.media.import.failed", { file: file.name, error: localizedDynamicText(err && err.message ? err.message : String(err)) }, "error");
     }
   }
+  if (project.media !== destination) {
+    for (const asset of importedAssets) releaseAssetUrls(asset);
+    return [];
+  }
   if (okCount > 0) {
+    for (const asset of importedAssets) {
+      project.media.push(asset);
+      registerAssetBlob(asset);
+      if (asset.kind === "audio") decodeWaveform(asset).then(() => renderTimeline()).catch(() => {});
+    }
     renderMediaLibrary();
     History.record();
     const names = importedAssets.map(asset => asset.name);
@@ -6483,6 +6503,11 @@ function deserializeProject(json) {
   })).sort((a,b) => a.time-b.time) : [];
   AppState.selectedMarkerId = null;
 
+  // Retain the first match, as Array.find did for legacy duplicate IDs.
+  const mediaById = new Map();
+  for (const media of project.media) {
+    if (!mediaById.has(media.id)) mediaById.set(media.id, media);
+  }
   const savedById = new Map();
   for (const t of json.tracks) if (t && t.id) savedById.set(t.id, t);
 
@@ -6506,7 +6531,7 @@ function deserializeProject(json) {
     if (saved && Array.isArray(saved.clips)) {
       for (const c of saved.clips) {
         if (!c || !c.id || !c.mediaId) continue;
-        const mediaMeta = project.media.find(m => m.id === c.mediaId);
+        const mediaMeta = mediaById.get(c.mediaId);
         const isImageClip = mediaMeta && mediaMeta.kind === "image";
         const sourceLimit = mediaMeta && !isImageClip && isFinite(mediaMeta.duration) && mediaMeta.duration > 0 ? mediaMeta.duration : Infinity;
         const sourceIn = Math.max(0, isFinite(c.sourceIn) ? c.sourceIn : 0);
@@ -6851,6 +6876,7 @@ async function handleProjectFile(file) {
       validateProjectJSON(json);
       if (!manifest || manifest.format !== "montazhnaya-package" || !manifest.media || typeof manifest.media !== "object") throw new Error("Неверный манифест портативного проекта");
       if (!(await confirmIfDirty("открытие портативного проекта"))) return;
+      const revision = AppState.projectRevision;
 
       for (const mediaMeta of json.media) {
         if (!mediaMeta || !mediaMeta.id) continue;
@@ -6867,14 +6893,15 @@ async function handleProjectFile(file) {
         asset.mimeType = mime;
         if (mediaMeta.thumb) asset.thumb = mediaMeta.thumb;
         preparedAssets.push({ id: mediaMeta.id, asset });
+        if (AppState.projectRevision !== revision) throw new Error("Проект изменился во время загрузки пакета");
       }
       resetProjectState();
       for (const item of preparedAssets) {
         const previous = blobRegistry.get(item.id);
         if (previous && previous.url && previous.url !== item.asset.url) {
-          try { URL.revokeObjectURL(previous.url); } catch (_) {}
+          releaseAssetUrls(previous);
         }
-        blobRegistry.set(item.id, { url: item.asset.url, file: item.asset.file });
+        registerAssetBlob(item.asset);
       }
       deserializeProject(json);
       clearAutosave();
@@ -6903,7 +6930,7 @@ async function handleProjectFile(file) {
     for (const item of preparedAssets) {
       const registryEntry = blobRegistry.get(item.id);
       if (!registryEntry || registryEntry.url !== item.asset.url) {
-        try { URL.revokeObjectURL(item.asset.url); } catch (_) {}
+        releaseAssetUrls(item.asset);
       }
     }
     toastKey("notification.project.openFailed", { error: localizedDynamicText(err && err.message ? err.message : String(err)) }, "error");
@@ -7010,10 +7037,12 @@ async function checkAutosaveOnStartup() {
     uiT("dialog.autosave.restore")
   );
   if (!restore) { clearAutosave(); return false; }
+  validateProjectJSON(json);
   resetProjectState();
   deserializeProject(json);
-  clearAutosave();
+  // Recovery is not a confirmed save. A second crash must still be recoverable.
   refreshAfterLoad();
+  setDirty(true);
   const miss = missingMediaCount();
   if (miss > 0) toastKey("notification.project.autosaveRestoredMissing", { countLabel: uiCount("mediaFile", miss) }, "warn");
   else toastKey("notification.project.autoSaveRestored", {}, "ok");
@@ -11010,15 +11039,19 @@ async function importAndPlaceFilesOnTrack(files, track, startTime) {
     toastKey("notification.media.importedButTypeUnsupportedOnTrack", { track: uiText(currentTrack.label) }, "warn");
     return;
   }
+  // Finish all asynchronous probes before making the first timeline edit.
+  const audioByMedia = new Map();
+  for (const media of compatible) {
+    if (currentTrack.kind !== "video" || media.kind !== "video") continue;
+    audioByMedia.set(media, await detectEmbeddedAudio(media));
+    if (getTrack(currentTrack.id) !== currentTrack || currentTrack.locked) return;
+  }
+  if (compatible.some(media => getMedia(media.id) !== media)) return;
   let cursor = Math.max(0, roundToFrame(startTime));
   let audioSplitWarnings = 0;
   const created = [];
   for (const media of compatible) {
-    let audioPresence = null;
-    if (currentTrack.kind === "video" && media.kind === "video") {
-      audioPresence = await detectEmbeddedAudio(media);
-      if (getMedia(media.id) !== media || getTrack(currentTrack.id) !== currentTrack) return;
-    }
+    const audioPresence = audioByMedia.get(media);
     const clip = addClipFromMedia(media.id, currentTrack.id, cursor);
     if (!clip) continue;
     created.push(clip);

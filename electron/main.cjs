@@ -18,6 +18,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { promisify } = require("node:util");
 const { pathToFileURL } = require("node:url");
+const { commitExport } = require("./commit-export.cjs");
 const { randomUUID } = require("node:crypto");
 const {
   selectAudioStream,
@@ -1212,11 +1213,7 @@ async function handleFinishStreamingFrameSequenceExport(event, request, session)
     await runLocalTool("ffmpeg", ["-hide_banner", "-v", "error", "-xerror", "-i", outputPathTemp, "-f", "null", os.devNull], 10 * 60 * 1000);
     if (session.cancelRequested) throw Object.assign(new Error("Экспорт отменён пользователем."), { code: "PROCESS_CANCELLED" });
     await ensureFinalOutputSpace(session, outputInfo.size);
-    await fs.copyFile(outputPathTemp, session.outputPath);
-    const savedInfo = await fs.stat(session.outputPath);
-    if (!savedInfo.isFile() || savedInfo.size !== outputInfo.size) {
-      throw new Error("Проверка сохранения MP4 не пройдена: размер сохранённого файла отличается от проверенного результата.");
-    }
+    await commitExport(session, outputPathTemp, outputInfo.size);
     return {
       status: "success", fileName: path.basename(session.outputPath), sizeBytes: outputInfo.size,
       verification, outputFormat: session.outputFormat,
@@ -1980,11 +1977,7 @@ async function handleFinishFrameSequenceExport(event, request) {
       throw cancelled;
     }
     await ensureFinalOutputSpace(session, outputInfo.size);
-    await fs.copyFile(outputPathTemp, session.outputPath);
-    const savedInfo = await fs.stat(session.outputPath);
-    if (!savedInfo.isFile() || savedInfo.size !== outputInfo.size) {
-      throw new Error("Проверка сохранения MP4 не пройдена: размер сохранённого файла отличается от проверенного результата.");
-    }
+    await commitExport(session, outputPathTemp, outputInfo.size);
 
     return {
       status: "success",
