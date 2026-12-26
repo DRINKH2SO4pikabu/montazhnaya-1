@@ -28,6 +28,15 @@ jobs:
         shell: pwsh
         run: choco install ffmpeg --yes --no-progress
 
+      - name: Probe encoder runtime and check memory recorder syntax
+        shell: pwsh
+        run: |
+          node tools/probe-video-hardware.cjs
+          if ($LASTEXITCODE -ne 0) { throw 'Codec diagnostics failed' }
+          $line = Get-Content tools/Record-NVIDIA-VRAM.cmd | Where-Object { $_ -like 'powershell.exe *' }
+          if ($line -notmatch '-Command "(.+)"$') { throw 'Missing VRAM command' }
+          $null = [scriptblock]::Create($Matches[1])
+
       - name: Install locked application dependencies and run npm audit
         id: app_deps
         continue-on-error: true
@@ -105,6 +114,7 @@ jobs:
           if ($names -notmatch "Setup" -or $names -notmatch "Portable") { throw "Expected both Setup and Portable outputs. Found: $names" }
           foreach ($file in $executables) {
             $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+            Write-Host "SHA256 $hash $($file.Name)"
             "$hash  $($file.Name)" | Set-Content -Encoding ascii -LiteralPath ($file.FullName + ".sha256.txt")
           }
 
@@ -115,13 +125,18 @@ jobs:
           $ErrorActionPreference = 'Stop'
           function Test-EditorWindow([string]$Executable) {
             $launcher = Start-Process -FilePath $Executable -PassThru
+            $expectedTitle = '^(Монтажная|Montazhnaya) beta 3\.6\.45'
+            Write-Host "Started $Executable as $($launcher.Id)"
             for ($n = 0; $n -lt 60; $n++) {
               Start-Sleep -Seconds 1
               $editor = Get-Process -Name Montazhnaya -ErrorAction SilentlyContinue |
-                Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match 'Монтажная' } |
+                Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -match $expectedTitle } |
                 Select-Object -First 1
               if ($editor) {
                 Start-Sleep -Seconds 3
+                $editor.Refresh()
+                if ($editor.MainWindowTitle -notmatch $expectedTitle) { throw "Unexpected title $($editor.MainWindowTitle)" }
+                if ($Executable -like '*MontazhnayaQA*' -and $editor.Path -ne $Executable) { throw 'Unexpected installation path' }
                 if ($editor.HasExited -or !$editor.Responding) { throw 'Editor window failed to respond' }
                 Write-Host "Opened $Executable with title $($editor.MainWindowTitle)"
                 if (!$editor.CloseMainWindow() -or !$editor.WaitForExit(30000)) { throw 'Editor failed to close' }
@@ -129,6 +144,8 @@ jobs:
                 return
               }
             }
+            Get-Process -Name Montazhnaya -ErrorAction SilentlyContinue | Format-Table Id,MainWindowTitle,Responding,Path
+            if ($launcher.HasExited) { Write-Host "Exit code $($launcher.ExitCode)" }
             throw "No editor window for $Executable"
           }
           $portable = (Get-ChildItem release/*-Portable-x64.exe).FullName
