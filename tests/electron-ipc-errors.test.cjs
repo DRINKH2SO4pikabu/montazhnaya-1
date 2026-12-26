@@ -146,7 +146,7 @@ test("all main-process invoke handlers are registered through the structured IPC
   assert.match(main, /registerStructuredIpcHandler\(ipcMain, "ui:set-locale"/);
   assert.match(main, /registerStructuredIpcHandler\(ipcMain, LOCAL_WEBM_DURATION_CHANNEL/);
   const registeredChannels = [...main.matchAll(/registerStructuredIpcHandler\(ipcMain,\s*(?:"([^"]+)"|LOCAL_WEBM_DURATION_CHANNEL)/g)];
-  assert.equal(registeredChannels.length, 19, "all 19 IPC channels must be normalized");
+  assert.equal(registeredChannels.length, 20, "all 20 IPC channels must be normalized");
 });
 
 test("preload is the only compatibility layer that adds localized message text", () => {

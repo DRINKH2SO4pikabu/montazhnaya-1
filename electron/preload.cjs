@@ -193,6 +193,13 @@ contextBridge.exposeInMainWorld("montazhnaya", {
     request && request.file,
     sourceRef => invokeIpc("media:inspect-webm-duration", sourceRef)
   ),
+  prepareMixSource: request => withSourceFileReference(request.file, sourceRef =>
+    invokeIpc("export:audio-window", {action:"prepare", sessionId:request.sessionId,
+      mediaId:request.mediaId, endFrame:request.endFrame, alignToVideo:request.alignToVideo === true, ...sourceRef})),
+  readMixSamples: ({sessionId,mediaId,first,count}) =>
+    invokeIpc("export:audio-window", {action:"read",sessionId,mediaId,first,count}),
+  appendMixSamples: ({sessionId,first,data}) =>
+    invokeIpc("export:audio-window", {action:"append",sessionId,first,data}),
   beginFrameSequenceExport: (request) => invokeIpc("export:begin-png-sequence", request),
   // Start the managed FFmpeg image2pipe encoder. If the export includes an
   // offline audio mix, stage that Blob through the same bounded file path.

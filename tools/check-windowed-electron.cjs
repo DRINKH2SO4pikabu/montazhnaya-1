@@ -1,0 +1,85 @@
+"use strict";
+// Run with Electron on an isolated test machine. Use the editor's actual
+// sandboxed preload, session handlers and encoder, with a temporary save path.
+const {app, dialog} = require("electron");
+const fs = require("node:fs");
+const path = require("node:path");
+const os = require("node:os");
+const {execFileSync} = require("node:child_process");
+const assert = require("node:assert/strict");
+const dir = fs.mkdtempSync(path.join(os.tmpdir(),"mont-window-qa-"));
+const filePath = path.join(dir,"check.mp4");
+app.setPath("userData",fs.mkdtempSync(path.join(os.tmpdir(),"mont-window-profile-")));
+dialog.showSaveDialog = async()=>({canceled:false,filePath});
+dialog.showMessageBox = async(_owner,opts)=>{throw new Error(opts.message);};
+const html = fs.readFileSync(path.join(__dirname,"../src/renderer/index.html"),"utf8");
+function part(start,end) {
+  const i=html.indexOf(start), j=html.indexOf(end,i+1);
+  assert.ok(i>=0 && j>i,start);
+  return html.slice(i,j);
+}
+async function run() {
+  const api=window.montazhnaya;
+  const seconds=17, fps=25, width=128, height=72;
+  const check=(r,status="success")=>{
+    if(r?.status!==status)throw new Error(r?.message || JSON.stringify(r));
+    return r;
+  };
+  const {sessionId}=check(await api.beginFrameSequenceExport({
+    suggestedName:"audio-qa",expectedWidth:width,expectedHeight:height,expectedFps:fps,
+    expectedFrameCount:fps*seconds,expectedDuration:seconds,audioExpected:true,streamFrames:true,
+    expectedAudioBytes:44+seconds*192000,windowedAudio:true,frameTransport:"rgba"
+  }),"ready");
+  try {
+    const bytes=Uint8Array.from(atob(fixture),c=>c.charCodeAt(0));
+    const media={id:"sample",kind:"audio",file:new File([bytes],"source.wav",{type:"audio/wav"})};
+    const clip={id:"clip",mediaId:"sample",trackId:"a",timelineStart:0,duration:seconds,sourceIn:0,sourceOut:seconds,
+      speed:1,fadeIn:0.1,fadeOut:0.1,volume:0.7};
+    const track={id:"a",kind:"audio",clips:[clip],volume:1};
+    const mixer={...methods,dom:{status:{},progress:{style:{}}},state:{
+      frameSequenceSessionId:sessionId,framePlan:{outputDuration:seconds,fps},rangeStart:0,rangeEnd:seconds,
+      offlineAudioSources:[{media,track,clip}]}};
+    await mixer.streamOfflineAudio(sessionId);
+    check(await api.startFrameSequenceEncoding({sessionId}),"ready");
+    const rgbaData=new ArrayBuffer(width*height*4);
+    for(let index=0;index<fps*seconds;index++){
+      check(await api.writeFrameSequenceFrame({sessionId,index,rgbaData}));
+    }
+    const result=check(await api.finishFrameSequenceExport({sessionId}));
+    return [result.verification.frameCount,result.verification.hasAudio];
+  } catch(e) {
+    await api.cancelFrameSequenceExport({sessionId});
+    throw e;
+  }
+}
+async function test(win) {
+  const fixture=execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","sine=frequency=480:sample_rate=48000:duration=17",
+    "-f","wav","pipe:1"],{maxBuffer:3000000}).toString("base64");
+  const script=`(async()=>{
+    const fixture="${fixture}";
+    const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
+    const uiT=k=>k, getTrack=()=>({kind:"audio"});
+    ${part("function getClipSpeed(","function getClipSourceDuration(")}
+    ${part("function audioCrossfadeFactorForClip(","function crossfadeAudioFactorForOutgoingClip(")}
+    const methods={${part("  async streamOfflineAudio(","  recordFrameCaptureSample(")}};
+    return (${run.toString()})();
+  })()`;
+  const result=await win.webContents.executeJavaScript(script);
+  assert.deepEqual(result,[425,true]);
+  const pcm=execFileSync("ffmpeg",["-v","error","-i",filePath,"-map","0:a","-ac","1","-ar","48000","-f","s16le","-"],{maxBuffer:2000000});
+  assert.ok(Math.abs(pcm.length/96000-17)<0.023);
+  for (const time of [1,8,16,16.9]) {
+    const middle=Math.round(time*48000);
+    let sum=0;
+    for(let i=middle-480;i<middle+480;i++) sum+=pcm.readInt16LE(i*2)**2;
+    assert.ok(Math.sqrt(sum/960)>500,"Unexpected silence at "+time);
+  }
+  console.log("PASS Electron IPC, 425 frames, AAC present across both window boundaries");
+}
+app.once("browser-window-created",(_e,win)=>{
+  win.webContents.once("did-finish-load",()=>{
+    test(win).then(()=>app.exit(0),err=>{console.error(err);app.exit(1);});
+  });
+});
+app.on("quit",()=>fs.rmSync(dir,{recursive:true,force:true,maxRetries:3}));
+require("../electron/main.cjs");

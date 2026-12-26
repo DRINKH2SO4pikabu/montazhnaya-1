@@ -18,6 +18,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { promisify } = require("node:util");
 const { pathToFileURL } = require("node:url");
+const { processAudioWindow } = require("./windowed-audio.cjs");
 const { commitExport } = require("./commit-export.cjs");
 const { randomUUID } = require("node:crypto");
 const {
@@ -149,7 +150,7 @@ async function inspectExportDiskSpace(outputPath, settings) {
     frameCount: settings.frameCount,
     fps: settings.fps,
     duration: settings.duration,
-    audioBytes: settings.expectedAudioBytes,
+    audioBytes: settings.expectedAudioBytes, windowedAudio: settings.windowedAudio,
     streamFrames: settings.streamFrames,
     sourceVideoCount: settings.expectedSourceVideoCount
   });
@@ -223,6 +224,7 @@ async function ensureSessionDiskSpace(session, options = {}) {
     streamFrames: session.streamingFrames === true
   });
   const tempVolume = await queryDiskSpace(session.tempDir);
+  if (options.additionalBytes) remaining.temporaryRequiredBytes += options.additionalBytes;
   if (tempVolume.freeBytes < remaining.temporaryRequiredBytes) {
     const error = new Error(`Во время экспорта заканчивается место на диске временных файлов: свободно ${formatBytes(tempVolume.freeBytes)}, требуется ещё примерно ${formatBytes(remaining.temporaryRequiredBytes)} с учётом оставшихся кадров и резерва. Экспорт остановлен до заполнения диска.`);
     error.code = "TEMP_DISK_SPACE_LOW";
@@ -891,6 +893,7 @@ async function handleBeginFrameSequenceExport(event, request) {
       height: settings.height,
       frameTransport: settings.frameTransport,
       videoBitrate: settings.videoBitrate,
+      windowedAudio: settings.windowedAudio,
       audioExpected: settings.audioExpected,
       expectedAudioBytes: settings.expectedAudioBytes,
       outputFormat: settings.outputFormat,
@@ -903,7 +906,7 @@ async function handleBeginFrameSequenceExport(event, request) {
       outputPathTemp: null,
       storageEstimate: diskInfo ? diskInfo.estimate : estimateExportStorage({
         width: settings.width, height: settings.height, frameCount: settings.frameCount,
-        fps: settings.fps, duration: settings.duration, audioBytes: settings.expectedAudioBytes,
+        fps: settings.fps, duration: settings.duration, audioBytes: settings.expectedAudioBytes, windowedAudio: settings.windowedAudio,
         streamFrames: settings.streamFrames === true, sourceVideoCount: settings.expectedSourceVideoCount
       }),
       diskSpace: {
@@ -1065,13 +1068,17 @@ async function handleStartFrameSequenceEncoding(event, request) {
 
     let audioPath = null;
     if (session.audioExpected) {
-      const audioSource = await resolveIncomingMediaPath(event, request, 44);
-      if (audioSource.size !== session.expectedAudioBytes || audioSource.size > MAX_AUDIO_WAV_BYTES) {
-        throw new Error("Переданный WAV не совпадает с предварительно заявленным размером или превышает допустимый лимит.");
-      }
-      await ensureSessionDiskSpace(session, { remainingOutputFrames: 0, pendingSourceFrames: 0, includeAudioBytes: true });
       audioPath = path.join(session.tempDir, "audio.wav");
-      await fs.copyFile(audioSource.filePath, audioPath, fs.constants.COPYFILE_EXCL);
+      if (session.windowedAudio) {
+        if (!session.mixReady || request.stageToken || request.sourcePath) throw new Error("Сведение звука ещё не завершено.");
+      } else {
+        const audioSource = await resolveIncomingMediaPath(event, request, 44);
+        if (audioSource.size !== session.expectedAudioBytes || audioSource.size > MAX_AUDIO_WAV_BYTES) {
+          throw new Error("Переданный WAV не совпадает с предварительно заявленным размером или превышает допустимый лимит.");
+        }
+        await ensureSessionDiskSpace(session, { remainingOutputFrames: 0, pendingSourceFrames: 0, includeAudioBytes: true });
+        await fs.copyFile(audioSource.filePath, audioPath, fs.constants.COPYFILE_EXCL);
+      }
       const audioStat = await fs.stat(audioPath);
       if (!audioStat.isFile() || audioStat.size !== session.expectedAudioBytes || audioStat.size < 44) {
         throw new Error("Проверка временного WAV после потоковой передачи не пройдена.");
@@ -2011,6 +2018,10 @@ async function handleCancelFrameSequenceExport(event, request) {
   try {
     const session = getTrustedFrameSequenceSession(event, request);
     session.cancelRequested = true;
+    if (session.mixPending) {
+      session.mixJob?.cancel();
+      await session.mixPending.catch(() => {});
+    }
     if (session.ffmpegJob) {
       const job = session.ffmpegJob;
       job.cancel();
@@ -2134,6 +2145,15 @@ registerStructuredIpcHandler(ipcMain, "export:get-codec-capabilities", handleGet
 
 registerStructuredIpcHandler(ipcMain, "export:begin-png-sequence", handleBeginFrameSequenceExport);
 registerStructuredIpcHandler(ipcMain, "export:write-png-frame", handleWriteFrameSequenceFrame);
+registerStructuredIpcHandler(ipcMain, "export:audio-window", (event, request) => {
+  const session = getTrustedFrameSequenceSession(event, request);
+  return processAudioWindow(session, request, {
+    resolveInput: async () => (await resolveIncomingMediaPath(event, request, 1)).filePath,
+    probe: probeLocalMedia,
+    executable: () => resolveExecutable("ffmpeg"),
+    reserve: additionalBytes => ensureSessionDiskSpace(session, {remainingOutputFrames:0, additionalBytes})
+  });
+});
 registerStructuredIpcHandler(ipcMain, "export:start-png-stream", handleStartFrameSequenceEncoding);
 registerStructuredIpcHandler(ipcMain, "export:prepare-source-frames", handlePrepareFrameSequenceSourceFrames);
 registerStructuredIpcHandler(ipcMain, "media:extract-video-audio", handleExtractVideoAudioForExport);

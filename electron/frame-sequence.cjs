@@ -3,6 +3,7 @@
 const path = require("node:path");
 const { buildH264EncoderArgs, ALL_H264_ENCODERS } = require("./h264-encoder.cjs");
 
+const { wavSize } = require("./windowed-audio.cjs");
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const WAV_RIFF = Buffer.from("RIFF", "ascii");
 const WAV_WAVE = Buffer.from("WAVE", "ascii");
@@ -42,7 +43,12 @@ function validateFrameSequenceSettings(request) {
       !Number.isInteger(height) || height < 64 || height > 16384) {
     throw new Error("Размеры кадра для оценки дискового пространства должны быть от 64 до 16384 пикселей.");
   }
-  if (!Number.isSafeInteger(expectedAudioBytes) || expectedAudioBytes < 0 || expectedAudioBytes > MAX_AUDIO_WAV_BYTES ||
+  const windowed = request.windowedAudio === true;
+  if (windowed && (request.streamFrames !== true || request.audioExpected !== true ||
+      !Number.isFinite(duration) || expectedAudioBytes !== wavSize(duration))) {
+    throw new Error("Неверная длина потокового WAV.");
+  }
+  if (!Number.isSafeInteger(expectedAudioBytes) || expectedAudioBytes < 0 || (!windowed && expectedAudioBytes > MAX_AUDIO_WAV_BYTES) ||
       (request.audioExpected && expectedAudioBytes < 44) || (!request.audioExpected && expectedAudioBytes !== 0)) {
     throw new Error("Размер WAV для оценки дискового пространства некорректен.");
   }
@@ -80,7 +86,7 @@ function validateFrameSequenceSettings(request) {
     ? videoCodec === "h264" && audioCodec === "aac"
     : (videoCodec === "vp8" || videoCodec === "vp9") && audioCodec === "opus";
   if (!validCodecPair) throw new Error("Выбранная комбинация контейнера и кодеков не поддерживается потоковым экспортом.");
-  return { suggestedName, fps, frameCount, duration, audioExpected: request.audioExpected,
+  return { ...(windowed ? {windowedAudio:true} : {}), suggestedName, fps, frameCount, duration, audioExpected: request.audioExpected,
     width, height, expectedAudioBytes, videoBitrate, expectedSourceVideoCount, streamFrames, outputFormat, videoCodec, audioCodec, frameTransport };
 }
 
@@ -376,7 +382,9 @@ function buildRawRgbaPipeFfmpegArgs({ outputPath, width, height, fps, frameCount
     "-pix_fmt", "yuv420p", "-r", String(fps), "-fps_mode", "cfr",
     "-frames:v", String(frameCount), "-t", duration.toFixed(6)
   );
-  if (audioExpected) args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-shortest");
+  // The frame plan (-frames:v and -t) and the prevalidated WAV share a
+  // clock. -shortest buffers raw frames for inter-stream synchronization.
+  if (audioExpected) args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2");
   args.push("-color_range", "tv", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-movflags", "+faststart", outputPath);
   return args;
 }

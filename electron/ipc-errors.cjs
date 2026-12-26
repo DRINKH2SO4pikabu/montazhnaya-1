@@ -46,6 +46,7 @@ const CHANNEL_FALLBACKS = Object.freeze({
   "export:get-codec-capabilities": "error.export.capabilitiesFailed",
   "export:begin-png-sequence": "error.export.beginFailed",
   "export:write-png-frame": "error.export.writeFrameFailed",
+  "export:audio-window": "error.audio.prepareFailed",
   "export:start-png-stream": "error.export.startFailed",
   "export:prepare-source-frames": "error.export.prepareSourceFramesFailed",
   "export:read-source-frame": "error.export.readSourceFrameFailed",

@@ -29,7 +29,7 @@ function estimateExportStorage(input) {
   if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60) {
     throw new Error("Длительность экспорта для оценки диска некорректна.");
   }
-  if (!Number.isSafeInteger(audioBytes) || audioBytes < 0 || audioBytes > 512 * MIB) {
+  if (!Number.isSafeInteger(audioBytes) || audioBytes < 0 || audioBytes > (input.windowedAudio && input.streamFrames ? 1024 : 512) * MIB) {
     throw new Error("Размер подготовленного WAV для оценки диска некорректен.");
   }
 

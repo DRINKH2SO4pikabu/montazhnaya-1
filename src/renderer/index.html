@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-9nBHItLPXIe8PAECp72on7mxnaD/47LdlbiUzXmOLmI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-4KVrfAvIuliaW91Ay3X0+xORHO91x0wY+waJ5xM/v3M='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Монтажная beta 3.6.45 — монтаж фото, аудио и видео</title>
 <link rel="icon" type="image/png" href="../../assets/montazhnaya-icon-256.png">
 <script src="./locales/manifest.js"></script>
@@ -7344,6 +7344,7 @@ const Exporter = {
     this.state.droppedFrames = 0;
     this.state.audioTrackIncluded = false;
     this.state.offlineAudioBlob = null;
+    this.state.windowedAudio = false;
     this.state.offlineAudioIncluded = false;
     this.state.offlineAudioError = null;
     this.state.framePlan = null;
@@ -7422,8 +7423,8 @@ const Exporter = {
         // Sequential video rendering is not a real-time clock. Mix all audio
         // clips offline so their positions stay aligned with the output plan.
         try {
-          this.state.offlineAudioBlob = await this.renderOfflineAudioMix();
-          audioReady = !!this.state.offlineAudioBlob;
+          if (!this.state.windowedAudio) this.state.offlineAudioBlob = await this.renderOfflineAudioMix();
+          audioReady = this.state.windowedAudio || !!this.state.offlineAudioBlob;
         } catch (err) {
           this.state.offlineAudioError = String(err && err.message || err);
           throw new Error("Последовательный экспорт остановлен: не удалось подготовить звук без потери синхронизации. " + this.state.offlineAudioError);
@@ -7446,7 +7447,7 @@ const Exporter = {
                 (track.kind === "video" && media.kind === "video" && !clip.audioMutedBySplit);
             });
           });
-      if (this.state.frameSequenceMode && audioExpected && !this.state.offlineAudioBlob) {
+      if (this.state.frameSequenceMode && audioExpected && !this.state.windowedAudio && !this.state.offlineAudioBlob) {
         throw new Error("В проекте есть звук, но итоговый WAV не сформирован. MP4 не будет создан без ожидаемой аудиодорожки.");
       }
       const audioWarnings = [];
@@ -7859,7 +7860,7 @@ const Exporter = {
     }
 
     const expectedAudio = this.state.offlineAudioSources.length > 0;
-    if (expectedAudio && !this.state.offlineAudioBlob) {
+    if (expectedAudio && !this.state.windowedAudio && !this.state.offlineAudioBlob) {
       throw new Error("Проект содержит звук, но подготовленный WAV отсутствует.");
     }
     this.state.audioTrackIncluded = expectedAudio;
@@ -7889,7 +7890,9 @@ const Exporter = {
         expectedWidth: this.state.canvas.width,
         expectedHeight: this.state.canvas.height,
         audioExpected: expectedAudio,
-        expectedAudioBytes: expectedAudio ? this.state.offlineAudioBlob.size : 0,
+        ...(this.state.windowedAudio
+          ? {windowedAudio:true, expectedAudioBytes:44 + 4 * Math.ceil(plan.outputDuration * 48000)}
+          : {expectedAudioBytes: expectedAudio ? this.state.offlineAudioBlob.size : 0}),
         expectedSourceVideoCount: new Set(project.tracks
           .filter(track => track.kind === "video" && !track.hidden)
           .flatMap(track => track.clips.map(clip => clip.mediaId))
@@ -7932,6 +7935,7 @@ const Exporter = {
       this.dom.status.textContent = expectedAudio
         ? uiT("status.export.preparingOfflineAudio")
         : uiT("status.export.preparing");
+      if (this.state.windowedAudio) await this.streamOfflineAudio(sessionId);
       const encodingStart = await api.startFrameSequenceEncoding({
         sessionId,
         audioBlob: expectedAudio ? this.state.offlineAudioBlob : null
@@ -8292,6 +8296,7 @@ const Exporter = {
     this.state.droppedFrames = 0;
     this.state.audioTrackIncluded = false;
     this.state.offlineAudioBlob = null;
+    this.state.windowedAudio = false;
     this.state.offlineAudioIncluded = false;
     this.state.offlineAudioError = null;
     this.state.offlineAudioSources = [];
@@ -8307,6 +8312,16 @@ const Exporter = {
           .flatMap(track => track.clips.map(clip => ({ track, clip, media: getMedia(clip.mediaId) })))
           .filter(item => !item.clip.audioOnlyFromVideo && item.media && !item.media.missing && item.media.kind === "audio" && item.media.file);
     this.state.offlineAudioSources = this.state.frameSequenceMode ? sources : [];
+    if (this.state.frameSequenceMode && sources.length && window.montazhnaya?.prepareMixSource) {
+      const distinct = new Map(sources.map(({media}) => [media.id,media]));
+      const seconds = [...distinct.values()].reduce((sum,m) => sum + (Number(m.duration) || Infinity),0);
+      // Keep the established short-project path. Never load a long source
+      // into a single AudioBuffer even when the chosen export range is short.
+      if (seconds > 300 || this.state.framePlan.outputDuration > 300) {
+        this.state.windowedAudio = true;
+        return;
+      }
+    }
     if (!sources.length) return;
     if (!Ctx) {
       if (this.state.frameSequenceMode) throw new Error("Браузер не поддерживает декодирование звука для последовательного экспорта.");
@@ -9181,20 +9196,99 @@ const Exporter = {
     }
   },
 
+  async streamOfflineAudio(sessionId) {
+    const api = window.montazhnaya;
+    const rate = 48000;
+    const total = Math.ceil(this.state.framePlan.outputDuration * rate);
+    const rangeStart = this.state.rangeStart;
+    const rangeEnd = this.state.rangeEnd;
+    const sources = this.state.offlineAudioSources;
+    const lengths = new Map();
+    const check = () => {
+      if (this.state.cancelled || this.state.frameSequenceSessionId !== sessionId) throw new Error("cancelled");
+    };
+    const call = async operation => {
+      check();
+      const response = await operation();
+      check();
+      if (response?.status !== "success") throw new Error(response?.message || "Ошибка потокового сведения звука.");
+      return response;
+    };
+
+    // Normalize each distinct source once. Only the consumed prefix is needed.
+    const inputs = new Map();
+    for (const {clip,media} of sources) {
+      const consumed = Math.min(clip.duration, rangeEnd - clip.timelineStart) * getClipSpeed(clip);
+      const endFrame = Math.ceil(((Number(clip.sourceIn) || 0) + consumed) * rate) + 32;
+      if (!inputs.has(media.id) || inputs.get(media.id).endFrame < endFrame) inputs.set(media.id, {media,endFrame});
+    }
+    for (const {media,endFrame} of inputs.values()) {
+      const response = await call(() => api.prepareMixSource({sessionId,mediaId:media.id,
+        file:media.file,alignToVideo:media.kind === "video",endFrame}));
+      lengths.set(media.id, response.frames);
+    }
+
+    // 8 s and 2.048 s are integral multiples of Web Audio's 128-sample
+    // quantum. Warm the compressor with preceding data, discard that prefix.
+    const block = 8 * rate;
+    for (let first = 0; first < total; first += block) {
+      check();
+      const from = Math.max(0, first - 98304);
+      const until = Math.min(total, first + block);
+      const start = rangeStart + from / rate;
+      const end = Math.min(rangeEnd, rangeStart + until / rate);
+      const items = [];
+      let sourceFrames = 0;
+      for (const item of sources) {
+        const {clip,media} = item;
+        const a = Math.max(start, clip.timelineStart);
+        const b = Math.min(end, clip.timelineStart + clip.duration);
+        if (b <= a) continue;
+        const speed = getClipSpeed(clip);
+        const input = (Number(clip.sourceIn) || 0) + (a - clip.timelineStart) * speed;
+        const offset = Math.max(0, Math.floor(input * rate) - 32);
+        const limit = Math.min(lengths.get(media.id), Math.ceil((input + (b - a) * speed) * rate) + 32);
+        const count = limit - offset;
+        if (count <= 0) continue;
+        sourceFrames += count;
+        if (sourceFrames * 8 > 256 * 1024 * 1024) throw new Error("Слишком много одновременных аудиослоёв для одного окна.");
+        const {data} = await call(() => api.readMixSamples({sessionId,mediaId:media.id,first:offset,count}));
+        if (data?.byteLength !== count * 4) throw new Error("Неполный блок звуковых данных.");
+        const samples = new Int16Array(data);
+        const buffer = new AudioBuffer({length:count,numberOfChannels:2,sampleRate:rate});
+        const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+        for (let i=0; i<count; i++) {
+          left[i] = samples[2*i] / 32768;
+          right[i] = samples[2*i+1] / 32768;
+        }
+        items.push({...item,windowBuffer:buffer,bufferStart:offset/rate});
+      }
+      const audioWindow = {start,end,items,frames:until-from,skip:first-from};
+      const data = items.length
+        ? await this.renderOfflineAudioMix.call({state:this.state,dom:this.dom,audioWindow})
+        : new ArrayBuffer((until-first)*4);
+      const result = await call(() => api.appendMixSamples({sessionId,first,data}));
+      if (result.frames !== until) throw new Error("Потерян блок звука при записи WAV.");
+      this.dom.progress.style.width = (100 * until / total).toFixed(1) + "%";
+    }
+    this.dom.progress.style.width = "0%";
+  },
+
   async renderOfflineAudioMix() {
-    const start = Math.max(0, Number(this.state.rangeStart) || 0);
-    const end = Math.max(start, Number(this.state.rangeEnd) || (start + (Number(this.state.duration) || 0)));
+    const segment = this.audioWindow;
+    const start = segment ? segment.start : Math.max(0, Number(this.state.rangeStart) || 0);
+    const end = segment ? segment.end : Math.max(start, Number(this.state.rangeEnd) || (start + (Number(this.state.duration) || 0)));
     const planDuration = this.state.framePlan && this.state.framePlan.outputDuration > 0
       ? this.state.framePlan.outputDuration : Math.max(0, end - start);
     if (!(planDuration > 0)) return null;
 
-    const activeClips = (this.state.offlineAudioSources || []).map(({ track, clip, media }) => {
+    const activeClips = (segment ? segment.items : this.state.offlineAudioSources || []).map(({ track, clip, media, windowBuffer, bufferStart = 0 }) => {
       const intersectionStart = Math.max(clip.timelineStart, start);
       const intersectionEnd = Math.min(clip.timelineStart + clip.duration, end);
-      const buffer = this.state.audioBuffers.get(media.id);
+      const buffer = windowBuffer || this.state.audioBuffers.get(media.id);
       if (!buffer) throw new Error("Не декодирован звук «" + (media.name || clip.name || "без имени") + "»");
       return {
-        track, clip, media, buffer, intersectionStart, intersectionEnd,
+        track, clip, media, buffer, bufferStart, intersectionStart, intersectionEnd,
         clipVolume: clamp(clip.volume == null ? 1 : Number(clip.volume), 0, 1)
       };
     });
@@ -9203,7 +9297,7 @@ const Exporter = {
     const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     if (!OfflineCtx) throw new Error("Браузер не поддерживает OfflineAudioContext");
     const sampleRate = 48000;
-    const frameCount = Math.ceil(planDuration * sampleRate);
+    const frameCount = segment ? segment.frames : Math.ceil(planDuration * sampleRate);
     const wavBytes = 44 + frameCount * 2 * 2;
     if (!Number.isSafeInteger(frameCount) || frameCount <= 0 || wavBytes > 256 * 1024 * 1024) {
       throw new Error("Длительность звукового рендера слишком велика для безопасного оффлайн-сведения (лимит WAV 256 МБ)");
@@ -9237,11 +9331,11 @@ const Exporter = {
     };
 
     for (const item of activeClips) {
-      const { track, clip, media, buffer, intersectionStart, intersectionEnd, clipVolume } = item;
+      const { track, clip, media, buffer, bufferStart, intersectionStart, intersectionEnd, clipVolume } = item;
       const rate = getClipSpeed(clip);
       const localSourceIn = Math.max(0, (Number(clip.sourceIn) || 0) + (intersectionStart - clip.timelineStart) * rate);
       const sourceEnd = Number.isFinite(Number(clip.sourceOut)) ? Number(clip.sourceOut) : (Number(clip.sourceIn) || 0) + (Number(clip.duration) || 0) * rate;
-      const sourceDuration = Math.max(0, Math.min(buffer.duration, sourceEnd) - localSourceIn);
+      const sourceDuration = Math.max(0, Math.min(bufferStart + buffer.duration, sourceEnd) - localSourceIn);
       const scheduledSourceDuration = Math.min((intersectionEnd - intersectionStart) * rate, sourceDuration);
       const scheduledDuration = scheduledSourceDuration / rate;
       if (!(scheduledDuration > 0)) continue;
@@ -9312,7 +9406,7 @@ const Exporter = {
       source.connect(gain);
       gain.connect(masterGain);
       try {
-        source.start(scheduledAt, localSourceIn, scheduledSourceDuration);
+        source.start(scheduledAt, Math.max(0, localSourceIn - bufferStart), scheduledSourceDuration);
       } catch (err) {
         throw new Error("Не удалось разместить звук клипа «" + (media.name || clip.name || "без имени") + "» на таймлайне: " + (err.message || err));
       }
@@ -9343,6 +9437,7 @@ const Exporter = {
         offset += 2;
       }
     }
+    if (segment) return buffer.slice(44 + segment.skip * 4);
     this.state.offlineAudioBlob = new Blob([buffer], { type: "audio/wav" });
     this.state.offlineAudioIncluded = true;
     return this.state.offlineAudioBlob;
