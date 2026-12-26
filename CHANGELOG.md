@@ -2,6 +2,7 @@
 
 ## Unreleased — project recovery and export integrity
 
+- Fix SDR dimming across MP4 and WebM export. Add independent colour checks and three optional bitrate profiles based on resolution and FPS.
 - Validate project structure before resetting edits. Keep recovery data through restoration and cancelled saves.
 - Preserve portable audio preview resources. Discard stale imports and probe audio before placing a batch of clips.
 - Stage video replacements beside the destination before renaming. Index media when loading large projects.
