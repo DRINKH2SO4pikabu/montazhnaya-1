@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — project recovery and export integrity
+
+- Validate project structure before resetting edits. Keep recovery data through restoration and cancelled saves.
+- Preserve portable audio preview resources. Discard stale imports and probe audio before placing a batch of clips.
+- Stage video replacements beside the destination before renaming. Index media when loading large projects.
+- Add regression tests, an export matrix and a project-load benchmark. Windows validation is pending.
+
 ## Stage 19 — timeline tools and clip speed
 
 ## Localization Stage 12 — contextual-help chrome and real GUI audit corrections
