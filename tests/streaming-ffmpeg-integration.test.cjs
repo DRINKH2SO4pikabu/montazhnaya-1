@@ -424,7 +424,7 @@ test("real MP4 export marks BT.709 limited-range video and preserves RGB referen
     ], { maxBuffer: 8 * 1024 * 1024, windowsHide: true });
     const referenceRgb = execFileSync("ffmpeg", [
       "-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-frames:v", "1",
-      "-vf", "colorspace=ispace=gbr:irange=pc:iprimaries=bt709:itrc=iec61966-2-1:space=bt709:range=tv:primaries=bt709:trc=bt709:format=yuv420p",
+      // Decode the original patch independently of the export transform.
       "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"
     ], { input: png, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
 
@@ -466,3 +466,43 @@ test("real MP4 export marks BT.709 limited-range video and preserves RGB referen
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+for (const codec of ["rgba", "png", "vp8", "vp9"]) {
+  test("SDR patch levels and BT.709 chroma survive " + codec + " export", { skip: !(hasFfmpeg && hasFfprobe) }, async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "mont-sdr-"));
+    try {
+      const webm = codec.startsWith("vp");
+      const outputPath = path.join(dir, webm ? "sample.webm" : "sample.mp4");
+      const patches = [0, 8, 16, 32, 64, 96, 128, 160, 192, 224, 248, 255].map(v => [v,v,v]);
+      patches.push([255,0,0], [0,255,0], [0,0,255], [192,128,96]);
+      const width = 64 * patches.length, height = 64;
+      const pixels = Buffer.alloc(width * height * 4);
+      patches.forEach((rgb,i) => {
+        for (let row=0; row<height; row++) {
+          const start = (row * width + i * 64) * 4;
+          pixels.fill(Buffer.from([...rgb,255]), start, start + 256);
+        }
+      });
+      const settings = {outputPath, width, height, fps:25, frameCount:1, duration:0.04, audioExpected:false};
+      const raw = codec === "rgba";
+      const input = raw ? pixels : execFileSync("ffmpeg", ["-v","error","-f","rawvideo","-pix_fmt","rgba",
+        "-s",width+"x"+height,"-i","pipe:0","-c:v","png","-f","image2pipe","-"], {input:pixels});
+      const args = raw ? buildRawRgbaPipeFfmpegArgs(settings) : buildPngPipeFfmpegArgs({
+        ...settings, ...(webm ? {outputFormat:"webm",videoCodec:codec,audioCodec:"opus"} : {})
+      });
+      execFileSync("ffmpeg",args,{input});
+      const yuv = execFileSync("ffmpeg",["-v","error","-i",outputPath,"-pix_fmt","yuv420p","-f","rawvideo","-"]);
+      const size = width * height;
+      assert.equal(yuv.length, size * 1.5);
+      patches.forEach(([r,g,b],i) => {
+        // Independent limited-range BT.709 equations, evaluated away from 4:2:0 edges.
+        const luma = .2126*r + .7152*g + .0722*b;
+        const expected = [16 + 219*luma/255, 128 + 112*(b-luma)/(.9278*255), 128 + 112*(r-luma)/(.7874*255)];
+        const p = 32 * width + 64*i + 32, q = 16 * width/2 + 32*i + 16;
+        const actual = [yuv[p],yuv[size+q],yuv[size+size/4+q]];
+        expected.forEach((v,c) => assert.ok(Math.abs(v-actual[c]) <= (c ? 4 : 3),
+          "patch "+i+" channel "+c+" expected "+v+" got "+actual[c]));
+      });
+    } finally { await fs.rm(dir,{recursive:true,force:true}); }
+  });
+}

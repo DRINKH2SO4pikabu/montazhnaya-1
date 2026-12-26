@@ -277,6 +277,11 @@ function buildSourceFrameExtractionFfmpegArgs({ inputPath, outputPattern, fps, f
   return args;
 }
 
+// Preserve display-referred SDR code values from Canvas. Apply the BT.709
+// matrix and range once, directly from RGB(A), with no intermediate YUV
+// interpreted as GBR or second transfer-curve adjustment.
+const CANVAS_TO_YUV = "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709";
+
 function buildPngPipeFfmpegArgs({ outputPath, fps, frameCount, duration, audioPath, audioExpected,
   outputFormat = "mp4", videoCodec, audioCodec, videoBitrate = 5_000_000 }) {
   if (!Number.isInteger(fps) || fps < 1 || fps > 120 ||
@@ -309,10 +314,7 @@ function buildPngPipeFfmpegArgs({ outputPath, fps, frameCount, duration, audioPa
   if (audioExpected) args.push("-map", "1:a:0");
   else args.push("-an");
 
-  // Renderer Canvas is RGB/sRGB, full range. Convert the sRGB transfer curve,
-  // RGB matrix and full range to conventional BT.709 limited-range YUV rather
-  // than only changing matrix/range tags. This makes pixel values and metadata agree.
-  args.push("-vf", "colorspace=ispace=gbr:irange=pc:iprimaries=bt709:itrc=iec61966-2-1:space=bt709:range=tv:primaries=bt709:trc=bt709:format=yuv420p");
+  args.push("-vf", CANVAS_TO_YUV);
 
   const maxRate = Math.round(videoBitrate * 1.25);
   const bufferSize = videoBitrate * 2;
@@ -374,9 +376,7 @@ function buildRawRgbaPipeFfmpegArgs({ outputPath, width, height, fps, frameCount
   if (audioExpected) args.push("-map", "1:a:0");
   else args.push("-an");
 
-  // Raw Canvas pixels are RGBA/sRGB full-range. Convert pixel values as well as
-  // tags to BT.709 limited-range YUV; do not merely relabel RGB bytes.
-  args.push("-vf", "colorspace=ispace=gbr:irange=pc:iprimaries=bt709:itrc=iec61966-2-1:space=bt709:range=tv:primaries=bt709:trc=bt709:format=yuv420p");
+  args.push("-vf", CANVAS_TO_YUV);
   args.push(...buildH264EncoderArgs(videoEncoder, videoBitrate));
   args.push(
     "-pix_fmt", "yuv420p", "-r", String(fps), "-fps_mode", "cfr",

@@ -20,6 +20,19 @@ function part(start,end) {
 }
 async function run() {
   const api=window.montazhnaya;
+  const select=document.querySelector("#exportBitrate");
+  const res=document.querySelector("#exportResolution");
+  const fpsSelect=document.querySelector("#exportFps");
+  const change=(el,value)=>{el.value=value;el.dispatchEvent(new Event("change"));};
+  if(select.value!=="5")throw Error("Default bitrate changed");
+  res.add(new Option("UHD","3840x2160"));
+  change(res,"3840x2160");
+  change(fpsSelect,"60");
+  change(select,"balanced");
+  if(!select.selectedOptions[0]?.textContent.includes("50"))throw Error("Missing UHD60 profile");
+  change(fpsSelect,"30");
+  if(!select.selectedOptions[0]?.textContent.includes("35"))throw Error("Missing UHD30 profile");
+  change(select,"5");
   const seconds=17, fps=25, width=128, height=72;
   const check=(r,status="success")=>{
     if(r?.status!==status)throw new Error(r?.message || JSON.stringify(r));
@@ -41,7 +54,15 @@ async function run() {
       offlineAudioSources:[{media,track,clip}]}};
     await mixer.streamOfflineAudio(sessionId);
     check(await api.startFrameSequenceEncoding({sessionId}),"ready");
-    const rgbaData=new ArrayBuffer(width*height*4);
+    const canvas=document.createElement("canvas");
+    canvas.width=width;
+    canvas.height=height;
+    const ctx=canvas.getContext("2d",{alpha:false,colorSpace:"srgb"});
+    [0,64,128,255].forEach((v,i)=>{
+      ctx.fillStyle="rgb("+v+","+v+","+v+")";
+      ctx.fillRect(i*32,0,32,height);
+    });
+    const rgbaData=ctx.getImageData(0,0,width,height).data.buffer;
     for(let index=0;index<fps*seconds;index++){
       check(await api.writeFrameSequenceFrame({sessionId,index,rgbaData}));
     }
@@ -68,6 +89,9 @@ async function test(win) {
   })()`;
   const result=await win.webContents.executeJavaScript(script);
   assert.deepEqual(result,[425,true]);
+  const yuv=execFileSync("ffmpeg",["-v","error","-i",filePath,"-frames:v","1","-pix_fmt","yuv420p","-f","rawvideo","-"]);
+  [16,71,126,235].forEach((value,i)=>assert.ok(Math.abs(yuv[32*128+i*32+16]-value)<=3,"Wrong Y level "+i));
+  console.log("PASS Canvas to H.264 SDR levels");
   const pcm=execFileSync("ffmpeg",["-v","error","-i",filePath,"-map","0:a","-ac","1","-ar","48000","-f","s16le","-"],{maxBuffer:2000000});
   assert.ok(Math.abs(pcm.length/96000-17)<0.023);
   for (const time of [1,8,16,16.9]) {

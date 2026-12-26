@@ -352,7 +352,7 @@ test("streaming MP4 and WebM explicitly convert sRGB PNG frames to BT.709 limite
   for (const args of [mp4, webm]) {
     const vfIndex = args.indexOf("-vf");
     assert.ok(vfIndex >= 0, "video filter must be explicit");
-    assert.equal(args[vfIndex + 1], "colorspace=ispace=gbr:irange=pc:iprimaries=bt709:itrc=iec61966-2-1:space=bt709:range=tv:primaries=bt709:trc=bt709:format=yuv420p");
+    assert.equal(args[vfIndex + 1], "scale=in_range=full:out_range=tv:out_color_matrix=bt709,format=yuv420p,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709");
     assert.ok(args.includes("-color_range") && args[args.indexOf("-color_range") + 1] === "tv");
     assert.ok(args.includes("-colorspace") && args[args.indexOf("-colorspace") + 1] === "bt709");
     assert.ok(args.includes("-color_primaries") && args[args.indexOf("-color_primaries") + 1] === "bt709");
