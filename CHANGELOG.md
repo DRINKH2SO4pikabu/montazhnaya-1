@@ -2,6 +2,9 @@
 
 ## Unreleased — project recovery and export integrity
 
+- Replace the fixed streaming encoder deadline with a progress watchdog. Probe UHD hardware encoders at the requested size and rate, bound the 4K CPU encoder and decoded image cache, and account for the selected bitrate in disk checks.
+- Support up to 216,000 streamed frames. Fix short-window selection under disk pressure and fractional seeks to the final frame. Add a Windows integration check for disk-backed 5 GiB MP4 sources.
+
 - Fix SDR dimming across MP4 and WebM export. Add independent colour checks and three optional bitrate profiles based on resolution and FPS.
 - Validate project structure before resetting edits. Keep recovery data through restoration and cancelled saves.
 - Preserve portable audio preview resources. Discard stale imports and probe audio before placing a batch of clips.
