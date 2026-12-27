@@ -104,6 +104,10 @@ jobs:
         timeout-minutes: 5
         run: .\node_modules\.bin\electron.cmd tools/check-windowed-electron.cjs
 
+      - name: Encode and fully decode 480 UHD frames at 60 fps with AAC
+        timeout-minutes: 10
+        run: node tools/stress-export.cjs uhd60
+
       - name: Build NSIS Setup and Portable for Windows x64
         run: npm run dist:win
 

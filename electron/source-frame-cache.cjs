@@ -44,7 +44,7 @@ function selectSourceFrameWindow(
   if (position >= frameIndices.length || frameIndices[position] !== requestedIndex) {
     throw new Error(`Исходный кадр ${requestedIndex} не входит в зарегистрированный план экспорта.`);
   }
-  let start = Math.max(0, position - lookBehind);
+  let start = Math.max(0, position - Math.min(lookBehind, windowFrames - 1));
   let end = Math.min(frameIndices.length, start + windowFrames);
   if (end - start < windowFrames) start = Math.max(0, end - windowFrames);
   // Sparse plans can contain clips from distant timeline sections that reuse

@@ -70,7 +70,7 @@ async function run(width,height,fps,duration,audioExpected) {
     console.log("PASS");
   } finally {fs.rmSync(dir,{recursive:true,force:true});}
 }
-const cases={long:[320,180,25,2700,true],hd:[1920,1080,30,180,true],hour:[320,180,25,3600,false],uhd:[3840,2160,24,30,true]};
+const cases={long:[320,180,25,2700,true],hd:[1920,1080,30,180,true],hour:[320,180,25,3600,false],uhd:[3840,2160,24,30,true],uhd60:[3840,2160,60,8,true]};
 const which=process.argv[2]||"long";
-if(!Object.hasOwn(cases,which)) throw new Error("Use long, hd, hour or uhd");
+if(!Object.hasOwn(cases,which)) throw new Error("Use long, hd, hour, uhd or uhd60");
 run(...cases[which]).catch(e=>{console.error(e);process.exitCode=1;});

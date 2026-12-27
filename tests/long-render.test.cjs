@@ -98,3 +98,34 @@ test("UHD probe uses the real plan and rejects invalid geometry",()=>{
     assert.throws(()=>buildH264EncoderProbeArgs(name,"NUL",{...plan,width:10000}));
   }
 });
+
+test("even the smallest low-disk retry window retains its requested frame",()=>{
+  const {selectSourceFrameWindow}=require("../electron/source-frame-cache.cjs");
+  const plan=[0,1,2,3,2000,2001];
+  for(const size of [1,2,3,6]) for(const frame of plan){
+    const window=selectSourceFrameWindow(plan,frame,size);
+    assert.ok(window.includes(frame));
+    assert.ok(window.length<=size);
+  }
+});
+
+test("last frame on a 1/30 time base survives a fractional seek and output doubling",{
+  skip:spawnSync("ffmpeg",["-version"]).status!==0
+},t=>{
+  const path=require("node:path");
+  const dir=fs.mkdtempSync(path.join(require("node:os").tmpdir(),"mont-tail-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,"source.avi");
+  execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","testsrc2=s=128x72:r=30","-frames:v","27",
+    "-threads","1","-c:v","rawvideo","-pix_fmt","yuv420p",file]);
+  const {buildSourceFrameExtractionFfmpegArgs:build}=require("../electron/frame-sequence.cjs");
+  for(const fps of [30,60]){
+    const target=fps===30?26:53;
+    for(const start of [0,26*fps/30]){
+      const prefix=path.join(dir,fps+"-"+start+"-");
+      execFileSync("ffmpeg",build({inputPath:file,outputPattern:prefix+"%06d.png",fps,
+        frameIndices:[target],seekStartIndex:start}));
+      assert.deepEqual(fs.readFileSync(prefix+"000000.png"),fs.readFileSync(path.join(dir,fps+"-0-000000.png")));
+    }
+  }
+});

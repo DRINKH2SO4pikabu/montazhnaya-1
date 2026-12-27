@@ -250,7 +250,9 @@ function buildSourceFrameExtractionFfmpegArgs({ inputPath, outputPattern, fps, f
     ? `eq(n\,${start})`
     : `between(n\,${start}\,${end})`).join("+");
   const timestampReset = shouldSeek
-    ? `setpts=PTS-${requestedSeekTime.toFixed(9)}/TB`
+    // Subtract integral ticks on a fine time base. Truncating fractional
+    // ticks on 1/30 AVI can otherwise turn the last duration into zero.
+    ? `settb=1/720000,setpts=PTS-round(${requestedSeekTime.toFixed(9)}/TB)`
     : "setpts=PTS-STARTPTS";
   const baseFilter = `${timestampReset},fps=fps=${fps}:start_time=0:round=near,select='${selection}'`;
   if (typeof hardwareDecode !== "boolean") throw new Error("Некорректный режим аппаратного декодирования исходного видео.");

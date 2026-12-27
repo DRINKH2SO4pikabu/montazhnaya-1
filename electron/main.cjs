@@ -1609,7 +1609,9 @@ async function decodeSourceFrameWindow(session, source, requestedIndex) {
           outputPattern,
           fps: source.fps,
           frameIndices: missingIndices,
-          seekStartIndex: selectedWindow[0],
+          // At 30 -> 60 FPS the start can fall between source frames.
+          // Decode a short lead-in so the fps filter has the preceding picture.
+          seekStartIndex: Math.max(0, selectedWindow[0] - Math.ceil(source.fps / 4)),
           sourceStartTime: source.startTime,
           hardwareDecode,
           downloadPixelFormat: source.downloadPixelFormat || "nv12",
@@ -1783,8 +1785,7 @@ async function handlePrepareFrameSequenceSourceFrames(event, request) {
       decodeFallbackReason: null,
       downloadPixelFormat: null,
       cacheDir: frameDir,
-      windowFrames: renderSize.width * renderSize.height >= 3840 * 2160
-        ? Math.min(DEFAULT_SOURCE_FRAME_WINDOW_FRAMES, 12) : DEFAULT_SOURCE_FRAME_WINDOW_FRAMES,
+      windowFrames: DEFAULT_SOURCE_FRAME_WINDOW_FRAMES,
       windowCounter: 0,
       windowPromise: null
     };
