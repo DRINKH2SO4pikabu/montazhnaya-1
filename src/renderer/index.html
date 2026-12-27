@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-luQ2L58D1yNY2XHhjL1nzrh6TBW3j+w0ri/A2dDfn5s='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: data: blob:; script-src 'self' file: 'sha256-C3mbjvpsncDR3emufi8Yc501VHaPeTDwguC6skiggdI='; script-src-attr 'none'; style-src 'self' 'unsafe-inline' file:; img-src 'self' file: data: blob:; media-src 'self' file: data: blob:; font-src 'self' file: data:; connect-src 'self' file: data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Монтажная beta 3.6.45 — монтаж фото, аудио и видео</title>
 <link rel="icon" type="image/png" href="../../assets/montazhnaya-icon-256.png">
 <script src="./locales/manifest.js"></script>
@@ -4191,9 +4191,11 @@ async function createAssetFromFile(file) {
     el.preload = "metadata"; el.muted = true;
     let settled = false;
     let audioFallbackPromise = null;
+    // Slow disks may need a second seek to locate a large MP4's trailing moov.
+    const metadataSeconds = kind === "video" && file.size >= 512 * 1024 * 1024 ? 60 : 15;
     const metadataTimer = setTimeout(() => {
-      finishWithError(new Error("Chromium не загрузил метаданные за 15 секунд; файл может быть повреждён или слишком медленно читаться."));
-    }, 15000);
+      finishWithError(new Error("Chromium не загрузил метаданные за " + metadataSeconds + " секунд; файл может быть повреждён или слишком медленно читаться."));
+    }, metadataSeconds * 1000);
     const releaseMedia = () => {
       el.removeAttribute("src");
       el.load();
@@ -7822,7 +7824,10 @@ const Exporter = {
     const decodedBytes = Math.max(1, image.naturalWidth * image.naturalHeight * 4);
     // Bound decoded Chromium image memory by estimated RGBA surface bytes,
     // not only by item count. A 4K frame costs roughly 31.6 MiB when decoded.
-    const maxDecodedCacheBytes = 256 * 1024 * 1024;
+    let maxDecodedCacheBytes = 256 * 1024 * 1024;
+    if (this.state.canvas?.width * this.state.canvas?.height >= 3840 * 2160) {
+      maxDecodedCacheBytes = 96 * 1024 * 1024;
+    }
     if (decodedBytes > maxDecodedCacheBytes) {
       // Oversized frames are usable for the current composition but are not
       // retained in the persistent decoded-image cache.

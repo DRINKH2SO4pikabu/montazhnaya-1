@@ -22,7 +22,7 @@ function estimateExportStorage(input) {
   if (!input || typeof input !== "object") throw new Error("Не переданы параметры оценки дискового пространства.");
   const width = safePositiveInteger(input.width, "Ширина кадра");
   const height = safePositiveInteger(input.height, "Высота кадра");
-  const frameCount = safePositiveInteger(input.frameCount, "Количество кадров", 100000);
+  const frameCount = safePositiveInteger(input.frameCount, "Количество кадров", input.streamFrames === true ? 216000 : 100000);
   const fps = safePositiveInteger(input.fps, "FPS", 120);
   const duration = Number(input.duration);
   const audioBytes = input.audioBytes == null ? 0 : Number(input.audioBytes);
@@ -48,10 +48,13 @@ function estimateExportStorage(input) {
   const diskPngExpectedBytes = streamFrames ? 0 : pngExpectedBytes;
   const diskPngUpperBytes = streamFrames ? 0 : pngUpperBytes;
 
-  // This is a planning estimate for CRF-based H.264 output, not a promised bitrate.
+  // Use the selected target for streaming exports, including high-rate UHD profiles.
   // The upper estimate includes headroom for detail/noise-heavy source material.
   const pixelsInMegapixels = pixelsPerFrame / 1_000_000;
-  const estimatedVideoBitrate = Math.max(1_500_000, pixelsInMegapixels * fps * 115_000);
+  const estimatedVideoBitrate = streamFrames && Number.isSafeInteger(input.videoBitrate) &&
+    input.videoBitrate >= 250000 && input.videoBitrate <= 100000000
+    ? input.videoBitrate + (audioBytes ? 192000 : 0)
+    : Math.max(1_500_000, pixelsInMegapixels * fps * 115_000);
   const mp4ExpectedBytes = Math.ceil((estimatedVideoBitrate * duration) / 8 + 2 * MIB);
   const mp4UpperBytes = Math.ceil(mp4ExpectedBytes * 1.5 + 3 * MIB);
   const totalUpper = diskPngUpperBytes + sourceFrameCacheLimitBytes + audioBytes + mp4UpperBytes * 2;

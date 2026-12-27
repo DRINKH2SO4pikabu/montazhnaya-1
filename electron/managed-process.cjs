@@ -33,6 +33,7 @@ function startManagedProcess(executable, args, options = {}) {
 
   const spawnImpl = options.spawnImpl || spawn;
   const timeoutMs = Number.isFinite(options.timeoutMs) ? Math.max(0, options.timeoutMs) : 0;
+  const idleTimeoutMs = Number.isFinite(options.idleTimeoutMs) ? Math.max(0, options.idleTimeoutMs) : 0;
   const killGraceMs = Number.isFinite(options.killGraceMs) ? Math.max(100, options.killGraceMs) : 7000;
   const onProgress = typeof options.onProgress === "function" ? options.onProgress : () => {};
   const binaryStdin = options.stdinMode === "binary";
@@ -54,6 +55,20 @@ function startManagedProcess(executable, args, options = {}) {
   let timedOut = false;
   let killTimer = null;
   let timeoutTimer = null;
+  let idleTimer;
+  let stalled = false;
+  let lastFrame = 0;
+  let lastTime = 0;
+  function refreshIdle() {
+    if (!idleTimeoutMs || settled || cancelRequested) return;
+    if (idleTimer) clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => {
+      if (settled || cancelRequested) return;
+      stalled = timedOut = true;
+      requestCancel();
+    }, idleTimeoutMs);
+    idleTimer.unref?.();
+  }
   let progressBuffer = "";
   let progressValues = {};
   let stderrTail = "";
@@ -63,6 +78,7 @@ function startManagedProcess(executable, args, options = {}) {
       if (settled) return;
       settled = true;
       if (timeoutTimer) clearTimeout(timeoutTimer);
+      if (idleTimer) clearTimeout(idleTimer);
       if (killTimer) clearTimeout(killTimer);
       if (error) reject(error);
       else resolve(result);
@@ -78,6 +94,13 @@ function startManagedProcess(executable, args, options = {}) {
         const separator = line.indexOf("=");
         if (separator > 0) progressValues[line.slice(0, separator)] = line.slice(separator + 1);
         if (line.startsWith("progress=")) {
+          const frame = Number(progressValues.frame);
+          const time = Number(progressValues.out_time_us ?? progressValues.out_time_ms) || 0;
+          if ((Number.isFinite(frame) && frame > lastFrame) || (Number.isFinite(time) && time > lastTime)) {
+            if (Number.isFinite(frame)) lastFrame = Math.max(lastFrame,frame);
+            if (Number.isFinite(time)) lastTime = Math.max(lastTime,time);
+            refreshIdle();
+          }
           try { onProgress({ ...progressValues, progress: line.slice(9) }); } catch (_) {}
           progressValues = {};
         }
@@ -92,7 +115,7 @@ function startManagedProcess(executable, args, options = {}) {
     child.once("close", (code, signal) => {
       const details = stderrTail.trim();
       if (timedOut) {
-        const error = new Error(`Внешний процесс не завершился за ${timeoutMs} мс.`);
+        const error = new Error(stalled ? `FFmpeg timeout: нет новых кадров или продвижения за ${idleTimeoutMs} мс.` : `Внешний процесс не завершился за ${timeoutMs} мс.`);
         error.code = "ETIMEDOUT";
         error.stderr = details;
         finish(error);
@@ -112,6 +135,7 @@ function startManagedProcess(executable, args, options = {}) {
       }
     });
 
+    refreshIdle();
     if (timeoutMs > 0) {
       timeoutTimer = setTimeout(() => {
         timedOut = true;
@@ -124,6 +148,8 @@ function startManagedProcess(executable, args, options = {}) {
   function requestCancel() {
     if (settled || cancelRequested) return false;
     cancelRequested = true;
+    if (idleTimer) clearTimeout(idleTimer);
+    if (timeoutTimer) clearTimeout(timeoutTimer);
     let gracefulSent = false;
     if (!binaryStdin) {
       try {
@@ -169,6 +195,7 @@ function startManagedProcess(executable, args, options = {}) {
           if (error) return fail(error);
           if (settled || cancelRequested) return fail(new Error("Передача кадра прервана вместе с процессом FFmpeg."));
           if (done) return;
+          if (buffer.length) refreshIdle();
           done = true;
           cleanup();
           resolve();

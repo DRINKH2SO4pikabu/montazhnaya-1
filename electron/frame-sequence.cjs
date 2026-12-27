@@ -14,7 +14,10 @@ const MAX_SEQUENCE_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_AUDIO_WAV_BYTES = 512 * 1024 * 1024;
 const MAX_FRAME_COUNT = 100000;
 const MAX_SOURCE_MEDIA_BYTES = 128 * 1024 * 1024;
-const MAX_SOURCE_FRAME_INDICES = 100000;
+const MAX_STREAM_FRAMES = 216000;
+const MAX_SOURCE_FRAME_INDICES = MAX_STREAM_FRAMES;
+// Bound the number of requested frames separately from their absolute position.
+const SOURCE_INDEX_LIMIT = 24 * 3600 * 120;
 
 function sanitizeSuggestedName(value) {
   if (typeof value !== "string" || value.length === 0 || value.length > 120) {
@@ -55,8 +58,9 @@ function validateFrameSequenceSettings(request) {
   if (!Number.isInteger(fps) || fps < 1 || fps > 120) {
     throw new Error("Частота кадров должна быть целым числом от 1 до 120.");
   }
-  if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > MAX_FRAME_COUNT) {
-    throw new Error(`Количество кадров должно быть от 1 до ${MAX_FRAME_COUNT}.`);
+  const frameLimit = request.streamFrames === true ? MAX_STREAM_FRAMES : MAX_FRAME_COUNT;
+  if (!Number.isInteger(frameCount) || frameCount < 1 || frameCount > frameLimit) {
+    throw new Error(`Количество кадров должно быть от 1 до ${frameLimit}.`);
   }
   if (!Number.isFinite(duration) || duration <= 0 || duration > 24 * 60 * 60 ||
       Math.abs(duration - frameCount / fps) > Math.max(0.001, 0.25 / fps)) {
@@ -152,7 +156,7 @@ function validateSourceFrameIndices(value) {
   const indices = [];
   let previous = -1;
   for (const index of value) {
-    if (!Number.isInteger(index) || index < 0 || index >= MAX_FRAME_COUNT || index <= previous) {
+    if (!Number.isInteger(index) || index < 0 || index >= SOURCE_INDEX_LIMIT || index <= previous) {
       throw new Error("Индексы исходных кадров должны быть уникальными, возрастающими и находиться в допустимом диапазоне.");
     }
     indices.push(index);
@@ -285,7 +289,7 @@ const CANVAS_TO_YUV = "scale=in_range=full:out_range=tv:out_color_matrix=bt709,f
 function buildPngPipeFfmpegArgs({ outputPath, fps, frameCount, duration, audioPath, audioExpected,
   outputFormat = "mp4", videoCodec, audioCodec, videoBitrate = 5_000_000 }) {
   if (!Number.isInteger(fps) || fps < 1 || fps > 120 ||
-      !Number.isInteger(frameCount) || frameCount < 1 || frameCount > MAX_FRAME_COUNT ||
+      !Number.isInteger(frameCount) || frameCount < 1 || frameCount > MAX_STREAM_FRAMES ||
       !Number.isFinite(duration) || duration <= 0 || typeof outputPath !== "string" || !outputPath) {
     throw new Error("Некорректные параметры FFmpeg для потоковой последовательности PNG.");
   }
@@ -350,7 +354,7 @@ function buildRawRgbaPipeFfmpegArgs({ outputPath, width, height, fps, frameCount
       !Number.isInteger(height) || height < 64 || height > 16384 ||
       width * height * 4 > MAX_RAW_RGBA_FRAME_BYTES ||
       !Number.isInteger(fps) || fps < 1 || fps > 120 ||
-      !Number.isInteger(frameCount) || frameCount < 1 || frameCount > MAX_FRAME_COUNT ||
+      !Number.isInteger(frameCount) || frameCount < 1 || frameCount > MAX_STREAM_FRAMES ||
       !Number.isFinite(duration) || duration <= 0 || typeof outputPath !== "string" || !outputPath) {
     throw new Error("Некорректные параметры FFmpeg для потоковых RGBA-кадров.");
   }
@@ -377,7 +381,12 @@ function buildRawRgbaPipeFfmpegArgs({ outputPath, width, height, fps, frameCount
   else args.push("-an");
 
   args.push("-vf", CANVAS_TO_YUV);
-  args.push(...buildH264EncoderArgs(videoEncoder, videoBitrate));
+  const encoderArgs = buildH264EncoderArgs(videoEncoder, videoBitrate);
+  if (width * height >= 3840 * 2160 && videoEncoder === "libx264") {
+    // Limit simultaneously retained UHD pictures on hosts with many logical CPUs.
+    encoderArgs[encoderArgs.indexOf("-threads") + 1] = "4";
+  }
+  args.push(...encoderArgs);
   args.push(
     "-pix_fmt", "yuv420p", "-r", String(fps), "-fps_mode", "cfr",
     "-frames:v", String(frameCount), "-t", duration.toFixed(6)

@@ -40,10 +40,34 @@ async function run() {
   };
   const {sessionId}=check(await api.beginFrameSequenceExport({
     suggestedName:"audio-qa",expectedWidth:width,expectedHeight:height,expectedFps:fps,
-    expectedFrameCount:fps*seconds,expectedDuration:seconds,audioExpected:true,streamFrames:true,
+    expectedSourceVideoCount:1,expectedFrameCount:fps*seconds,expectedDuration:seconds,audioExpected:true,streamFrames:true,
     expectedAudioBytes:44+seconds*192000,windowedAudio:true,frameTransport:"rgba"
   }),"ready");
   try {
+    const sourceFile=document.getElementById("largeVideoTest").files[0];
+    if(sourceFile.size!==5368709120) throw Error("Large file size mismatch");
+    const video=document.createElement("video");
+    video.preload="metadata";
+    const url=URL.createObjectURL(sourceFile);
+    try {
+      await new Promise((resolve,reject)=>{
+        video.onloadedmetadata=resolve;
+        video.onerror=()=>reject(Error("Metadata error "+video.error?.message));
+        video.src=url;
+      });
+      if(video.videoWidth!==128 || Math.abs(video.duration-2)>0.1) throw Error("Large video duration or size mismatch");
+    } finally {
+      video.removeAttribute("src");
+      video.load();
+      URL.revokeObjectURL(url);
+    }
+    const mediaId="large";
+    check(await api.prepareFrameSequenceSourceFrames({sessionId,mediaId,sourceFile,sourceName:sourceFile.name,
+      expectedFps:fps,frameIndices:[25,49]}));
+    for(const sourceFrameIndex of [25,49]) {
+      const frame=check(await api.readFrameSequenceSourceFrame({sessionId,mediaId,sourceFrameIndex}));
+      if(!frame.pngData?.byteLength) throw Error("Missing frame from 5 GiB fixture");
+    }
     const bytes=Uint8Array.from(atob(fixture),c=>c.charCodeAt(0));
     const media={id:"sample",kind:"audio",file:new File([bytes],"source.wav",{type:"audio/wav"})};
     const clip={id:"clip",mediaId:"sample",trackId:"a",timelineStart:0,duration:seconds,sourceIn:0,sourceOut:seconds,
@@ -74,6 +98,21 @@ async function run() {
   }
 }
 async function test(win) {
+  // Only in this isolated QA entry point. Set a real disk-backed File on a
+  // separate test control, without exposing any path API to the application.
+  const large=require("./large-video-fixture.cjs").makeLargeVideo(dir);
+  const wc=win.webContents;
+  await wc.executeJavaScript(`{
+    const el=document.createElement("input");
+    el.type="file"; el.id="largeVideoTest"; el.hidden=true; document.body.appendChild(el);
+    true;
+  }`);
+  wc.debugger.attach("1.3");
+  try {
+    const {root}=await wc.debugger.sendCommand("DOM.getDocument");
+    const {nodeId}=await wc.debugger.sendCommand("DOM.querySelector",{nodeId:root.nodeId,selector:"#largeVideoTest"});
+    await wc.debugger.sendCommand("DOM.setFileInputFiles",{nodeId,files:[large]});
+  } finally { wc.debugger.detach(); }
   const source=path.join(dir,"source.wav");
   execFileSync("ffmpeg",["-v","error","-f","lavfi","-i","sine=frequency=480:sample_rate=48000:duration=17",
     source]);
@@ -89,6 +128,7 @@ async function test(win) {
   })()`;
   const result=await win.webContents.executeJavaScript(script);
   assert.deepEqual(result,[425,true]);
+  console.log("PASS 5 GiB MP4 metadata, IPC and source frames");
   const yuv=execFileSync("ffmpeg",["-v","error","-i",filePath,"-frames:v","1","-pix_fmt","yuv420p","-f","rawvideo","-"]);
   [16,71,126,235].forEach((value,i)=>assert.ok(Math.abs(yuv[32*128+i*32+16]-value)<=3,"Wrong Y level "+i));
   console.log("PASS Canvas to H.264 SDR levels");

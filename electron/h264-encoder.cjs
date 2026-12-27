@@ -82,9 +82,19 @@ async function selectH264Encoder(encoderCapabilities, probeEncoder) {
   return { encoder: "libx264", hardware: false };
 }
 
-function buildH264EncoderProbeArgs(encoder, nullOutputPath) {
+function buildH264EncoderProbeArgs(encoder, nullOutputPath, plan = null) {
   if (!HARDWARE_H264_ENCODERS.includes(encoder) || typeof nullOutputPath !== "string" || !nullOutputPath) {
     throw new Error("Некорректный запрос пробного аппаратного H.264-кодирования.");
+  }
+  if (plan) {
+    const {width,height,fps,videoBitrate} = plan;
+    if (![width,height].every(n=>Number.isInteger(n) && n>=64 && n<=16384) ||
+        width*height>8388608 || !Number.isInteger(fps) || fps<1 || fps>120) {
+      throw new Error("Некорректный размер или FPS пробы H.264.");
+    }
+    return ["-hide_banner","-loglevel","error","-nostdin","-f","lavfi","-i",
+      `color=c=black:s=${width}x${height}:r=${fps}`, "-frames:v","30","-an",
+      ...buildH264EncoderArgs(encoder,videoBitrate),"-pix_fmt","yuv420p","-f","null",nullOutputPath];
   }
   const nvencCbrProbe = encoder === "h264_nvenc";
   const sourceArgs = nvencCbrProbe

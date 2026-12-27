@@ -150,7 +150,7 @@ async function inspectExportDiskSpace(outputPath, settings) {
     frameCount: settings.frameCount,
     fps: settings.fps,
     duration: settings.duration,
-    audioBytes: settings.expectedAudioBytes, windowedAudio: settings.windowedAudio,
+    audioBytes: settings.expectedAudioBytes, windowedAudio: settings.windowedAudio, videoBitrate: settings.videoBitrate,
     streamFrames: settings.streamFrames,
     sourceVideoCount: settings.expectedSourceVideoCount
   });
@@ -475,6 +475,12 @@ function parseFrameRate(value) {
   return denominator > 0 ? numerator / denominator : NaN;
 }
 
+// Count/timestamp probes decode the video. Budget at least 10 minutes,
+// scaling to one second per frame for slow CPUs, bounded at 24 hours.
+function verificationTimeoutMs(frameCount) {
+  return Math.min(86400000, Math.max(600000, (Number(frameCount) || 0) * 1000));
+}
+
 async function inspectVideoFrameTiming(filePath, expectedFps, knownStream = null, inspectAllFrames = false, timestampToleranceSeconds = null) {
   let video = knownStream;
   if (!video) {
@@ -505,7 +511,7 @@ async function inspectVideoFrameTiming(filePath, expectedFps, knownStream = null
   const { stdout: frameData } = await runLocalTool(
     "ffprobe",
     frameArgs,
-    inspectAllFrames ? 10 * 60 * 1000 : 60000,
+    inspectAllFrames ? verificationTimeoutMs(video.nb_read_frames) : 60000,
     inspectAllFrames ? 64 * 1024 * 1024 : 4 * 1024 * 1024
   );
 
@@ -535,7 +541,7 @@ async function verifyLocalMp4(filePath, inputDuration, audioExpected, expectedFp
     "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,nb_read_frames,start_time,duration,bit_rate,color_range,color_space,color_transfer,color_primaries:format=format_name,duration",
     "-of", "json",
     filePath
-  ], 10 * 60 * 1000);
+  ], verificationTimeoutMs(expectedFrameCount));
 
   let data;
   try {
@@ -665,7 +671,7 @@ async function verifyLocalWebm(filePath, inputDuration, audioExpected, expectedF
     "-v", "error", "-count_frames",
     "-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,nb_read_frames,start_time,duration,time_base,bit_rate,color_range,color_space,color_transfer,color_primaries:format=format_name,duration",
     "-of", "json", filePath
-  ], 10 * 60 * 1000);
+  ], verificationTimeoutMs(expectedFrameCount));
   let data;
   try { data = JSON.parse(stdout); } catch { throw new Error("ffprobe вернул некорректную проверку выходного WebM."); }
   if (!Array.isArray(data.streams) || !String(data.format && data.format.format_name || "").split(",").includes("webm")) {
@@ -708,7 +714,7 @@ async function verifyLocalWebm(filePath, inputDuration, audioExpected, expectedF
       const { stdout: packetData } = await runLocalTool("ffprobe", [
         "-v", "error", "-select_streams", "a:0", "-show_packets",
         "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", filePath
-      ], 10 * 60 * 1000, 32 * 1024 * 1024);
+      ], verificationTimeoutMs(expectedFrameCount), 32 * 1024 * 1024);
       let firstPts = null;
       let lastEnd = null;
       for (const line of packetData.split(/\r?\n/)) {
@@ -906,7 +912,7 @@ async function handleBeginFrameSequenceExport(event, request) {
       outputPathTemp: null,
       storageEstimate: diskInfo ? diskInfo.estimate : estimateExportStorage({
         width: settings.width, height: settings.height, frameCount: settings.frameCount,
-        fps: settings.fps, duration: settings.duration, audioBytes: settings.expectedAudioBytes, windowedAudio: settings.windowedAudio,
+        fps: settings.fps, duration: settings.duration, audioBytes: settings.expectedAudioBytes, windowedAudio: settings.windowedAudio, videoBitrate: settings.videoBitrate,
         streamFrames: settings.streamFrames === true, sourceVideoCount: settings.expectedSourceVideoCount
       }),
       diskSpace: {
@@ -981,7 +987,14 @@ async function handleWriteFrameSequenceFrame(event, request) {
       if (!session.streamingStarted || !session.ffmpegJob) {
         throw new Error("Потоковый кодировщик FFmpeg ещё не запущен.");
       }
-      await session.ffmpegJob.writeInput(frameBuffer);
+      const encoder = session.ffmpegJob;
+      if (session.encoderFailure) throw session.encoderFailure;
+      try {
+        await session.ffmpegJob.writeInput(frameBuffer);
+      } catch (writeError) {
+        if (encoder.settled || encoder.cancelRequested) await encoder.promise;
+        throw writeError;
+      }
       session.streamedFrameBytes += frameBuffer.length;
       session.nextFrameIndex++;
       if (session.nextFrameIndex === session.frameCount || session.streamedFrameBytes - session.lastSpaceCheckBytes >= 64 * 1024 * 1024) {
@@ -1113,8 +1126,20 @@ async function handleStartFrameSequenceEncoding(event, request) {
     if (session.frameTransport === "rgba") {
       const selection = await selectH264Encoder(
         capabilities.encoders,
-        probeRuntimeH264EncoderSupport
+        async encoder => {
+          if (session.width * session.height < 3840 * 2160) return probeRuntimeH264EncoderSupport(encoder);
+          // A 128x128 capability probe does not establish that UHD surfaces fit in VRAM.
+          // Recheck each UHD session using the requested size, fps and bitrate.
+          try {
+            await runLocalTool("ffmpeg", buildH264EncoderProbeArgs(encoder, os.devNull, session), 30000);
+            return true;
+          } catch (error) {
+            console.warn("[UHD H.264]", encoder, String(error.message || error));
+            return false;
+          }
+        }
       );
+      if (session.cancelRequested) throw Object.assign(new Error("Экспорт отменён."),{code:"PROCESS_CANCELLED"});
       videoEncoder = selection.encoder;
       console.info(`[H.264] Для этой сессии выбран ${selection.hardware ? "аппаратный" : "программный"} кодировщик: ${videoEncoder}.`);
       args = buildRawRgbaPipeFfmpegArgs({
@@ -1148,14 +1173,21 @@ async function handleStartFrameSequenceEncoding(event, request) {
 
     const ffmpegArgs = ["-progress", "pipe:1", "-stats_period", "0.5", ...args];
     const job = startManagedProcess(executable, ffmpegArgs, {
-      timeoutMs: 30 * 60 * 1000,
+      // A slow 4K timeline can run for hours. Stop only on a real stall.
+      idleTimeoutMs: 30 * 60 * 1000,
       killGraceMs: 7000,
       stdinMode: "binary",
       onProgress: createFrameSequenceProgressHandler(session)
     });
     // Attach a rejection observer immediately; the same promise is awaited at
     // finalization or cancellation after the renderer has finished sending frames.
-    job.promise.catch(() => {});
+    job.promise.catch(error => {
+      session.encoderFailure = error;
+      if (!session.cancelRequested) console.error("[export:encoder]", {
+        code:error.code, frame:session.nextFrameIndex, total:session.frameCount,
+        videoEncoder, elapsedMs:Date.now()-session.ffmpegStartedAt
+      });
+    });
     session.ffmpegJob = job;
     session.ffmpegStartedAt = Date.now();
     session.audioPath = audioPath;
@@ -1217,7 +1249,7 @@ async function handleFinishStreamingFrameSequenceExport(event, request, session)
       : await verifyLocalMp4(outputPathTemp, session.duration, session.audioExpected, session.fps, session.frameCount,
         session.width, session.height, session.videoBitrate);
     if (session.cancelRequested) throw Object.assign(new Error("Экспорт отменён пользователем."), { code: "PROCESS_CANCELLED" });
-    await runLocalTool("ffmpeg", ["-hide_banner", "-v", "error", "-xerror", "-i", outputPathTemp, "-f", "null", os.devNull], 10 * 60 * 1000);
+    await runLocalTool("ffmpeg", ["-hide_banner", "-v", "error", "-xerror", "-i", outputPathTemp, "-f", "null", os.devNull], verificationTimeoutMs(session.frameCount));
     if (session.cancelRequested) throw Object.assign(new Error("Экспорт отменён пользователем."), { code: "PROCESS_CANCELLED" });
     await ensureFinalOutputSpace(session, outputInfo.size);
     await commitExport(session, outputPathTemp, outputInfo.size);
@@ -1751,7 +1783,8 @@ async function handlePrepareFrameSequenceSourceFrames(event, request) {
       decodeFallbackReason: null,
       downloadPixelFormat: null,
       cacheDir: frameDir,
-      windowFrames: DEFAULT_SOURCE_FRAME_WINDOW_FRAMES,
+      windowFrames: renderSize.width * renderSize.height >= 3840 * 2160
+        ? Math.min(DEFAULT_SOURCE_FRAME_WINDOW_FRAMES, 12) : DEFAULT_SOURCE_FRAME_WINDOW_FRAMES,
       windowCounter: 0,
       windowPromise: null
     };
